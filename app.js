@@ -1,0 +1,371 @@
+'use strict';
+{
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'on') for (const [n, f] of Object.entries(v)) e.addEventListener(n, f);
+    else if (k === 'data') Object.assign(e.dataset, v);
+    else if (k in e && k !== 'style') e[k] = v; else if (v != null) e.setAttribute(k, v);
+  }
+  e.append(...kids.filter((x) => x != null)); return e;
+};
+const RING = 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z';
+const ICON = {
+  like: 'M12 20.5s-8-4.900-8.800-10.200C2.700 7 5 4.500 7.600 4.500c1.900 0 3.500 1.100 4.400 2.900.900-1.800 2.500-2.900 4.400-2.900 2.600 0 4.900 2.500 4.400 5.800C20 15.600 12 20.500 12 20.500z',
+  know: RING + 'M8 12.300l2.800 2.800L16.200 9.500', hard: RING + 'M9.300 9.600a2.800 2.800 0 1 1 4.100 2.500c-1 .500-1.400 1-1.400 2M12 17v.010', less: RING + 'M8 12h8',
+  note: 'M4 20l1-4.500L16.500 4l3.500 3.500L8.500 19z', save: 'M6 4h12v16.500l-6-4.800-6 4.800z', play: 'M8 5v14l11-7z', back: 'M15 5l-7 7 7 7', go: 'M9 5l7 7-7 7',
+  sound: 'M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11', mute: 'M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5',
+};
+const svgNS = 'http://www.w3.org/2000/svg';
+const icon = (name) => { const s = document.createElementNS(svgNS, 'svg'), p = document.createElementNS(svgNS, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICON[name]); s.append(p); return s; };
+
+/* ---------- saved on this phone ---------- */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('tangent.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('tangent.' + k, JSON.stringify(v)); } catch { /* full or blocked */ } },
+  del(k) { try { localStorage.removeItem('tangent.' + k); } catch { /* blocked */ } },
+};
+let S = Object.assign(Rank.blank(), store.get('state', {}));
+let link = store.get('link', null); // {key, repo}
+let feedInfo = store.get('feed', { batches: [], tuning: [] });
+let posts = new Map(), dirty = store.get('dirty', false), lastSync = store.get('lastSync', 0), syncError = '';
+let pushTimer = 0;
+function changed() { S.updated = Date.now(); store.set('state', S); dirty = true; store.set('dirty', true); clearTimeout(pushTimer); pushTimer = setTimeout(push, 20000); }
+
+/* ---------- GitHub ---------- */
+class ApiError extends Error { constructor(status) { super('GitHub answered ' + status); this.status = status; } }
+async function api(path, opt = {}, l = link) {
+  const r = await fetch('https://api.github.com/' + path, { ...opt, cache: 'no-store', headers: { Authorization: 'Bearer ' + l.key, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opt.headers || {}) } });
+  if (!r.ok) throw new ApiError(r.status);
+  return r;
+}
+const file = (p, l = link) => `repos/${l.repo}/contents/${p.split('/').map(encodeURIComponent).join('/')}`;
+const readJSON = async (p, l) => (await api(file(p, l), { headers: { Accept: 'application/vnd.github.raw+json' } }, l)).json();
+const cacheName = 'tangent-posts';
+async function batch(path) {
+  const url = '_data/' + path;
+  try { const c = await caches.open(cacheName), hit = await c.match(url); if (hit) return hit.json(); } catch { /* no cache here */ }
+  if (!link) return [];
+  const d = await readJSON(path);
+  try { (await caches.open(cacheName)).put(url, new Response(JSON.stringify(d))); } catch { /* no cache here */ }
+  return d;
+}
+const HOSTS = /^https:\/\/((?:upload|thumb)\.wikimedia\.org|images-assets\.nasa\.gov|www\.artic\.edu|images\.metmuseum\.org)\//;
+const okMedia = (m) => m && ((m.type === 'svg' && /^\s*<svg[\s>]/.test(m.src || '')) || (['image', 'video'].includes(m.type) && HOSTS.test(m.src || '')));
+const okPost = (p) => p && typeof p.id === 'string' && Array.isArray(p.path) && p.path.length && p.title && (p.form === 'reel' ? Array.isArray(p.scenes) && p.scenes.length && p.scenes.every(okMedia) : okMedia(p.media) && p.body);
+async function loadPosts() {
+  const wanted = new Set([...feedInfo.batches.slice(-60).map((b) => b.file), ...Object.values(S.saved).map((x) => x.file).filter(Boolean)]);
+  let failed = 0;
+  for (const f of wanted) {
+    if ([...posts.values()].some((p) => p.file === f)) continue;
+    try { for (const p of await batch(f)) if (okPost(p)) posts.set(p.id, Object.assign(p, { file: f })); } catch { failed++; }
+  }
+  return failed;
+}
+function retune() {
+  // Claude has read a note in full: replace what the phone guessed with what Claude understood.
+  for (const t of feedInfo.tuning || []) {
+    if (!t.note || S.tuned[t.note]) continue;
+    const n = S.notes.find((x) => x.id === t.note);
+    if (n && n.guess) Rank.apply(S, n.guess, -1);
+    Rank.apply(S, t); S.tuned[t.note] = 1; if (n) n.done = true; dirty = true;
+  }
+}
+let syncing = null;
+const sync = () => (syncing ||= (async () => {
+  try {
+    feedInfo = await readJSON('feed.json'); store.set('feed', feedInfo);
+    if (!lastSync) { // first time on this phone: bring back earlier reactions
+      try { const old = await readJSON('state/app.json'); if (old && old.v === 1 && old.updated > S.updated) S = Object.assign(Rank.blank(), old); } catch (e) { if (e.status !== 404) throw e; }
+    }
+    const failed = await loadPosts();
+    retune(); store.set('state', S);
+    syncError = failed ? 'Some posts could not be loaded. Trying again next time.' : '';
+    if (!failed) { lastSync = Date.now(); store.set('lastSync', lastSync); }
+    if (dirty) await push();
+  } catch (e) { syncError = why(e); throw e; } finally { syncing = null; showSync(); }
+})());
+const why = (e) => (e.status === 401 ? 'GitHub no longer accepts the access key. Disconnect and paste a new one.' : e.status === 403 || e.status === 404 ? 'The access key cannot open that repository.' : e.status ? 'GitHub had a problem. Your reactions are safe on this phone.' : 'You are offline. Your reactions are safe on this phone.');
+let pushing = false;
+async function push() {
+  if (!link || !dirty || pushing) return;
+  pushing = true; clearTimeout(pushTimer);
+  const sent = S.updated, body = btoa(encode(JSON.stringify(S)));
+  try {
+    for (let i = 0; i < 2; i++) {
+      let sha; try { sha = (await (await api(file('state/app.json'))).json()).sha; } catch (e) { if (e.status !== 404) throw e; }
+      try { await api(file('state/app.json'), { method: 'PUT', body: JSON.stringify({ message: 'Update reactions', content: body, sha, committer: { name: 'Tangent', email: 'tangent@users.noreply.github.com' } }) }); break; } catch (e) { if (i || ![409, 422].includes(e.status)) throw e; }
+    }
+    if (S.updated === sent) { dirty = false; store.set('dirty', false); }
+    lastSync = Date.now(); store.set('lastSync', lastSync); syncError = '';
+  } catch (e) { syncError = why(e); } finally { pushing = false; showSync(); }
+}
+function encode(str) { let o = ''; for (const b of new TextEncoder().encode(str)) o += String.fromCharCode(b); return o; }
+
+/* ---------- toast ---------- */
+let toastTimer = 0;
+function toast(text, undo) {
+  const t = $('toast'); if (!text) { t.hidden = true; return; }
+  t.firstElementChild.textContent = text; t.lastElementChild.hidden = !undo; t.lastElementChild.onclick = () => { t.hidden = true; undo && undo(); };
+  t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 5000);
+}
+
+/* ---------- actions shared by posts and reels ---------- */
+const ACTS = [['like', 'Like', 'Like, show more like this'], ['know', 'I know this', 'I know this, go deeper later'], ['hard', 'Too hard', 'Too hard, keep it simpler later'], ['note', 'Write', 'Write what should change'], ['save', 'Save', 'Save']];
+const isOn = (a, p) => (a === 'like' ? !!S.liked[p.id] : a === 'save' ? !!S.saved[p.id] : a === 'know' ? S.lv[p.id] === 1 : a === 'hard' ? S.lv[p.id] === -1 : a === 'less' ? !!S.less[p.id] : false);
+function act(a, p) {
+  if (a === 'note') return openNote(p);
+  const before = JSON.stringify(S), say = Rank.react(S, a, p);
+  changed(); paint(p); queueStale();
+  if (say) toast(say, () => { const at = S.seen; S = JSON.parse(before); Object.assign(S.seen, at); changed(); paint(p); queueStale(); });
+}
+function paint(p) {
+  for (const box of document.querySelectorAll(`[data-post="${CSS.escape(p.id)}"]`)) for (const b of box.querySelectorAll('[data-a]')) {
+    const on = isOn(b.dataset.a, p); b.classList.toggle('on', on); if (b.dataset.a !== 'note') b.setAttribute('aria-pressed', on);
+    if (b.dataset.a === 'save') b.lastElementChild.textContent = on ? 'Saved' : 'Save';
+  }
+}
+const actions = (p) => ACTS.map(([a, t, label]) => el('button', { type: 'button', 'aria-label': label, data: { a }, on: { click: () => act(a, p) } }, icon(a), el('span', { textContent: t })));
+const lessBtn = (p) => el('button', { type: 'button', className: 'less', 'aria-label': 'Not interested, show less of this', data: { a: 'less' }, on: { click: () => act('less', p) } }, icon('less'));
+
+/* ---------- media ---------- */
+const src = (m) => (m.type === 'svg' ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(m.src.includes('xmlns=') ? m.src : m.src.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"')) : m.src);
+function picture(m, lazy) {
+  const i = el('img', { alt: m.alt || '', decoding: 'async', draggable: false });
+  if (lazy) i.loading = 'lazy';
+  if (m.type === 'image' && /^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(m.src)) i.crossOrigin = 'anonymous';
+  if (m.pos) i.style.objectPosition = m.pos;
+  i.src = src(m); return i;
+}
+const cover = (p) => (p.form === 'reel' ? p.scenes.find((s) => s.type !== 'video') || (p.poster && { type: 'image', src: p.poster, alt: '' }) : p.media);
+function sources(p) {
+  const d = el('div', { className: 'src' });
+  for (const s of p.sources || []) if (/^https:\/\//.test(s.url || '')) d.append(el('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer', textContent: s.title }), el('br'));
+  const c = p.form === 'reel' ? '' : p.media.credit; if (c) d.append((p.media.type === 'svg' ? '' : 'Image: ') + c);
+  return d;
+}
+const dateOf = (iso) => new Date(iso + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+
+/* ---------- feed ---------- */
+function card(p) {
+  const m = cover(p), box = el('div', { className: 'media' + (m && m.fit === 'contain' ? ' contain' : '') });
+  const ratio = m && m.w ? Math.max(0.8, Math.min(1.7, m.w / m.h)) : m && m.type === 'svg' ? 1.25 : 1;
+  box.style.aspectRatio = p.form === 'reel' ? '4 / 5' : String(ratio);
+  if (m) { const i = picture(m, true); if (p.form === 'reel' && m.type === 'svg') i.style.objectPosition = '50% 20%'; i.addEventListener('error', () => box.classList.add('broken')); box.append(i); }
+  if (p.form === 'reel') box.append(el('button', { type: 'button', className: 'play', 'aria-label': 'Play reel: ' + p.title, on: { click: () => openReel(p) } }, el('span', {}, icon('play'))));
+  const topic = el('span', { textContent: p.path[0] });
+  if (p.news) topic.append(el('i', { textContent: '  ' + dateOf(p.news) }));
+  const text = el('div', { className: 'text' }, el('div', { className: 'topic' }, topic, lessBtn(p)), el('h2', { textContent: p.title }));
+  for (const t of (p.form === 'reel' ? '' : p.body).split(/\n+/)) if (t.trim()) text.append(el('p', { textContent: t }));
+  text.append(sources(p));
+  return el('article', { className: 'card', data: { post: p.id } }, box, el('div', { className: 'acts' }, ...actions(p)), text);
+}
+let shown = [], ended = false, filling = false;
+const watch = new IntersectionObserver((list) => {
+  for (const e of list) {
+    const c = e.target, p = posts.get(c.dataset.post); if (!p) continue;
+    if (e.isIntersecting && !c._from) c._from = performance.now();
+    else if (!e.isIntersecting && c._from) {
+      const ms = performance.now() - c._from; c._from = 0;
+      if (!S.seen[p.id]) { S.seen[p.id] = Math.floor(Date.now() / 864e5); if (e.boundingClientRect.top < 0) Rank.passed(S, p, ms); changed(); }
+    }
+  }
+}, { root: $('feed'), rootMargin: '-35% 0px -35% 0px' });
+function fill() {
+  if (filling || $('feed').hidden) return; filling = true;
+  const f = $('feed');
+  while (!ended && f.scrollHeight - f.scrollTop - f.clientHeight < f.clientHeight * 1.5) {
+    const n = shown.length, pool = [...posts.values()].filter((p) => (n % 6 === 4 ? p.form === 'reel' : p.form !== 'reel'));
+    const p = Rank.next(S, pool, shown) || Rank.next(S, [...posts.values()], shown);
+    if (!p) { ended = true; break; }
+    shown.push(p); const c = card(p); $('cards').append(c); paint(p); watch.observe(c);
+  }
+  filling = false;
+  const end = $('feed-end'); end.hidden = !ended;
+  end.textContent = posts.size ? 'That’s everything for now. New posts arrive with the next batch.' : syncError || 'Loading your posts…';
+}
+// After a reaction, cards further down that haven't been reached are chosen again.
+function queueStale() {
+  const f = $('feed'); if (f.hidden) return;
+  const limit = f.scrollTop + f.clientHeight * 1.2;
+  while (shown.length && $('cards').lastElementChild && $('cards').lastElementChild.offsetTop > limit) { const c = $('cards').lastElementChild; watch.unobserve(c); c.remove(); shown.pop(); }
+  ended = false; fill();
+}
+$('feed').addEventListener('scroll', fill, { passive: true });
+
+/* ---------- reels ---------- */
+let sound = store.get('sound', false), current = null, reelShown = [];
+const speech = window.speechSynthesis;
+function reel(p) {
+  const layers = el('div'), topic = el('b', { textContent: p.path[0] }), line = el('p'), credit = el('small'), bar = el('i');
+  const s0 = (p.sources || []).find((s) => /^https:\/\//.test(s.url || ''));
+  const link = s0 ? el('small', {}, el('a', { href: s0.url, target: '_blank', rel: 'noopener noreferrer', textContent: s0.title })) : null;
+  const r = el('section', { className: 'reel', data: { post: p.id }, 'aria-label': p.title }, layers, el('div', { className: 'shade' }),
+    el('button', { type: 'button', className: 'tap', 'aria-label': 'Pause or play', on: { click: () => toggle(r) } }, el('span', {}, icon('play'))),
+    el('div', { className: 'cap' }, topic, line, credit, link), el('div', { className: 'rail' }, ...actions(p), lessRail(p)), el('div', { className: 'prog' }, bar));
+  Object.assign(r, { p, layers, line, credit, bar, at: 0, made: [] });
+  return r;
+}
+const lessRail = (p) => { const b = lessBtn(p); b.className = ''; b.append(el('span', { textContent: 'Less' })); return b; };
+function layer(r, i) {
+  const s = r.p.scenes[i];
+  // A clip or photo that carries over to the next line keeps playing instead of restarting.
+  for (let j = i; j > 0 && r.p.scenes[j - 1].src === s.src; j--) if (r.made[j - 1]) return (r.made[i] = r.made[j - 1]);
+  if (r.made[i]) return r.made[i];
+  const l = el('div', { className: 'layer' + (s.fit === 'contain' ? ' contain' : '') });
+  if (s.type === 'video') { const v = el('video', { muted: true, loop: true, playsInline: true, preload: 'auto', src: s.src }); if (s.pos) v.style.objectPosition = s.pos; if (s.from) v.addEventListener('loadedmetadata', () => { v.currentTime = s.from; }, { once: true }); if (s.to) v.addEventListener('timeupdate', () => { if (v.currentTime > s.to) v.currentTime = s.from || 0; }); if (r.p.poster) v.poster = r.p.poster; l.append(v); }
+  else { const im = picture(s); if (s.type === 'image' && s.fit !== 'contain') im.classList.add('move'); l.append(im); }
+  r.layers.append(l); return (r.made[i] = l);
+}
+function scene(r, i) {
+  stopTalk(); r.at = i; const s = r.p.scenes[i], n = r.p.scenes.length, l = layer(r, i);
+  if (i + 1 < n && r.p.scenes[i + 1].type !== 'video') layer(r, i + 1);
+  for (const x of new Set(r.made)) if (x) { x.classList.toggle('show', x === l); const v = x.querySelector('video'); if (v) x === l ? v.play().catch(() => {}) : v.pause(); }
+  r.line.textContent = s.text; r.credit.textContent = s.credit ? (s.type === 'svg' ? '' : s.type === 'video' ? 'Footage: ' : 'Image: ') + s.credit : '';
+  const ms = Math.max(3400, s.text.split(/\s+/).length * 370 + 900), turn = (r.turn = {});
+  const go = () => { if (r.turn !== turn || current !== r || r.classList.contains('paused')) return; scene(r, (i + 1) % n); };
+  r.bar.style.transition = 'none'; r.bar.style.width = (i / n) * 100 + '%'; void r.bar.offsetWidth; r.bar.style.transition = `width ${ms}ms linear`; r.bar.style.width = ((i + 1) / n) * 100 + '%';
+  clearTimeout(r.timer);
+  if (sound && speech) {
+    const u = new SpeechSynthesisUtterance(s.text); u.lang = 'en-US';
+    const v = speech.getVoices().filter((x) => /^en/i.test(x.lang)); u.voice = v.find((x) => /natural|neural|enhanced/i.test(x.name)) || v.find((x) => /en[-_]US/i.test(x.lang)) || v[0] || null;
+    u.onend = () => { r.timer = setTimeout(go, 350); }; r.voice = u;
+    speech.speak(u); r.timer = setTimeout(go, ms * 2.2); // in case the phone never says it has finished
+  } else r.timer = setTimeout(go, ms);
+}
+function stopTalk() { if (current && current.voice) { current.voice.onend = null; current.voice = null; } if (speech) speech.cancel(); }
+function stop(r) { if (!r) return; stopTalk(); clearTimeout(r.timer); r.turn = null; r.querySelectorAll('video').forEach((v) => v.pause()); }
+function start(r) {
+  if (current === r) return; stop(current); if (current) { drop(current); } current = r; if (!r) return;
+  r.classList.remove('paused'); r._from = performance.now(); scene(r, 0); moreReels();
+}
+function drop(r) { for (const x of new Set(r.made)) x && x.remove(); r.made = []; const p = r.p; if (!S.seen[p.id]) { S.seen[p.id] = Math.floor(Date.now() / 864e5); Rank.passed(S, p, performance.now() - r._from); changed(); } }
+function toggle(r) { if (r !== current) return; if (r.classList.toggle('paused')) { stop(r); const w = r.bar.getBoundingClientRect().width; r.bar.style.transition = 'none'; r.bar.style.width = w + 'px'; } else scene(r, r.at); }
+const reelWatch = new IntersectionObserver((list) => { for (const e of list) if (e.isIntersecting && !$('reels').hidden) start(e.target); }, { root: $('reel-list'), threshold: 0.7 });
+function moreReels(first) {
+  const box = $('reel-list'), pool = [...posts.values()].filter((p) => p.form === 'reel');
+  const add = (p) => { reelShown.push(p); const r = reel(p); box.append(r); paint(p); reelWatch.observe(r); };
+  if (first) { reelWatch.disconnect(); stop(current); current = null; box.textContent = ''; reelShown = []; if (first.id) add(first); }
+  const at = current ? [...box.children].indexOf(current) : 0;
+  while (reelShown.length < at + 3) {
+    // Once every reel has been watched, start again with the oldest watched.
+    const p = Rank.next(S, pool, reelShown) || pool.filter((x) => !reelShown.slice(-Math.max(1, pool.length - 1)).includes(x)).sort((a, b) => (S.seen[a.id] || 0) - (S.seen[b.id] || 0) || Rank.noise(a.id) - Rank.noise(b.id))[0];
+    if (!p) break; add(p);
+  }
+  if (!pool.length && !box.children.length) box.append(el('section', { className: 'reel' }, el('p', { className: 'end', textContent: 'Reels arrive with the next batch.' })));
+}
+function openReel(p) { const d = $('detail'); if (d.open) d.close(); wantReel = p; show('reels'); }
+let wantReel = null;
+function paintSound() { const b = $('sound'); b.replaceChildren(icon(sound ? 'sound' : 'mute')); b.setAttribute('aria-label', sound ? 'Turn sound off' : 'Turn sound on'); b.hidden = !speech; }
+$('sound').addEventListener('click', () => { sound = !sound; store.set('sound', sound); paintSound(); if (current && !current.classList.contains('paused')) scene(current, current.at); });
+
+/* ---------- topics ---------- */
+const open = new Set();
+function labels() {
+  const tops = new Map();
+  for (const p of posts.values()) { if (!tops.has(p.path[0])) tops.set(p.path[0], new Set()); if (p.path[1]) tops.get(p.path[0]).add(Rank.key(p.path, 2)); }
+  if ([...posts.values()].some((p) => p.news)) tops.set('News', new Set());
+  for (const k of Object.keys(S.weights)) { const a = k.split(' > '); if (!tops.has(a[0])) tops.set(a[0], new Set()); if (a.length === 2) tops.get(a[0]).add(k); }
+  return new Map([...tops].sort((a, b) => a[0].localeCompare(b[0])));
+}
+function drawTopics() {
+  const box = $('topic-list'); box.textContent = '';
+  const pick = (k) => { const v = Rank.stepOf(S, k), s = el('select', { 'aria-label': 'How often: ' + k.split(' > ').pop(), className: v === 'More often' ? 'up' : '' }, ...Rank.STEPS.slice().reverse().map(([n]) => el('option', { value: n, textContent: n, selected: n === v })));
+    s.addEventListener('change', () => { Rank.setStep(S, k, s.value); s.className = s.value === 'More often' ? 'up' : ''; changed(); resetFeed(); }); return s; };
+  for (const [top, subs] of labels()) {
+    const list = [...subs].sort(), rows = list.map((k) => { const r = el('div', { className: 'row sub' }, el('span', { className: 'name', textContent: k.split(' > ')[1] }), pick(k)); r.hidden = !open.has(top); return r; });
+    const b = el('button', { type: 'button', className: 'name', 'aria-expanded': open.has(top), on: { click: () => { open.has(top) ? open.delete(top) : open.add(top); rows.forEach((r) => { r.hidden = !open.has(top); }); b.setAttribute('aria-expanded', open.has(top)); } } }, top, list.length ? icon('go') : null);
+    box.append(el('div', { className: 'row' }, b, pick(top)), ...rows);
+  }
+}
+function showSync() {
+  const n = S.notes.filter((x) => !x.done).length;
+  $('sync-state').textContent = syncError || (lastSync ? 'Last synced ' + new Date(lastSync).toLocaleString('en-GB', { weekday: 'long', hour: '2-digit', minute: '2-digit' }) + '.' : 'Not synced yet.') + (n ? ` ${n} ${n === 1 ? 'note is' : 'notes are'} waiting for the next batch.` : '');
+  if (!posts.size) $('feed-end').textContent = syncError || 'Loading your posts…';
+}
+$('add-topic').addEventListener('click', () => openNote(null, 'Add a topic: '));
+$('sync-now').addEventListener('click', async (e) => { const b = e.target; b.disabled = true; $('sync-state').textContent = 'Syncing…'; dirty = true; try { await sync(); drawTopics(); resetFeed(); } catch { /* shown in the line above */ } b.disabled = false; });
+$('disconnect').addEventListener('click', async (e) => {
+  const b = e.target; if (!b._sure) { b._sure = true; b.textContent = 'Tap again to disconnect'; setTimeout(() => { b._sure = false; b.textContent = 'Disconnect this phone'; }, 4000); return; }
+  await push(); if (dirty) { toast('Reactions not synced yet. Try again when you are online.'); return; }
+  for (const k of ['state', 'link', 'feed', 'dirty', 'lastSync', 'sound']) store.del(k);
+  try { await caches.delete(cacheName); } catch { /* none */ } location.reload();
+});
+
+/* ---------- saved ---------- */
+function drawSaved() {
+  const g = $('saved-grid'); g.textContent = '';
+  const list = Object.entries(S.saved).sort((a, b) => b[1].at - a[1].at).map(([id]) => posts.get(id)).filter(Boolean);
+  for (const p of list) { const m = cover(p); g.append(el('button', { type: 'button', on: { click: () => openDetail(p) } }, m ? picture(m, true) : null, el('span', { textContent: p.title }))); }
+  $('saved-empty').hidden = !!list.length;
+}
+function openDetail(p) { if (p.form === 'reel') return openReel(p); $('detail-body').replaceChildren(card(p)); paint(p); $('detail').showModal(); $('detail').scrollTop = 0; }
+$('detail-close').append(icon('back'));
+$('detail-close').addEventListener('click', () => $('detail').close());
+$('detail').addEventListener('close', () => { if (!$('saved').hidden) drawSaved(); });
+
+/* ---------- writing a note ---------- */
+let notePost = null;
+function openNote(p, start = '') { notePost = p; const t = $('note-text'); t.value = start; if (current) { current.classList.add('paused'); stop(current); } $('note').returnValue = ''; $('note').showModal(); t.focus(); t.setSelectionRange(start.length, start.length); }
+$('note').addEventListener('close', () => {
+  const text = $('note-text').value.trim(), send = $('note').returnValue === 'send' && text;
+  if (current && !$('reels').hidden) { current.classList.remove('paused'); scene(current, current.at); }
+  if (!send) return;
+  const all = [...new Set([...posts.values()].flatMap((p) => p.path.map((_, i) => Rank.key(p.path, i + 1))))];
+  const guess = /^add a topic/i.test(text) ? null : Rank.read(text, all, notePost), before = JSON.stringify(S);
+  if (guess) Rank.apply(S, guess);
+  S.notes.push({ id: 'n' + Date.now().toString(36), at: new Date().toISOString(), text, post: notePost ? notePost.id : null, guess });
+  if (S.notes.length > 80) S.notes = S.notes.filter((n) => !n.done).slice(-80);
+  changed(); queueStale(); showSync();
+  toast(guess ? guess.say : 'Saved for your next posts', () => { S = JSON.parse(before); changed(); queueStale(); showSync(); });
+  if (!$('topics').hidden) drawTopics();
+});
+
+/* ---------- moving around ---------- */
+const TABS = [['feed', 'Feed', '<path class="f" d="M4 11l8-7 8 7v9h-5.500v-5.500h-5V20H4z"/>'], ['reels', 'Reels', '<rect class="f" x="3.500" y="3.500" width="17" height="17" rx="4.500"/><path class="n" d="M10 8.500v7l5.500-3.500z"/>'], ['topics', 'Topics', '<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle class="f" cx="15" cy="8" r="2"/><circle class="f" cx="9" cy="16" r="2"/>'], ['saved', 'Saved', '<path class="f" d="M6 4h12v16.500l-6-4.800-6 4.800z"/>']];
+for (const [id, name, art] of TABS) { const b = el('button', { type: 'button', 'aria-label': name, data: { tab: id }, on: { click: () => { if (!$(id).hidden) { if (id === 'feed') $('feed').scrollTo({ top: 0, behavior: 'smooth' }); return; } show(id); } } }); b.innerHTML = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${art}</svg>`; $('nav').append(b); }
+function show(id, fromBack) {
+  for (const [t] of TABS) $(t).hidden = t !== id;
+  $('setup').hidden = id !== 'setup'; $('nav').hidden = id === 'setup';
+  document.body.classList.toggle('dark-ui', id === 'reels');
+  for (const b of $('nav').children) b.dataset.tab === id ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  if (id !== 'reels') { stop(current); if (current) { drop(current); current = null; } }
+  if (id === 'feed') fill(); if (id === 'topics') { drawTopics(); showSync(); } if (id === 'saved') drawSaved();
+  if (id === 'reels') { const p = wantReel; wantReel = null; $('reel-list').scrollTop = 0; moreReels(p || {}); }
+  if (!fromBack && id !== 'setup') history[id === 'feed' ? 'replaceState' : history.state && history.state.tab !== 'feed' ? 'replaceState' : 'pushState']({ tab: id }, '');
+}
+addEventListener('popstate', (e) => { if (link) show((e.state && e.state.tab) || 'feed', true); });
+function resetFeed() { watch.disconnect(); $('cards').textContent = ''; shown = []; ended = false; $('feed').scrollTop = 0; fill(); }
+
+$('setup-form').addEventListener('submit', async (e) => {
+  e.preventDefault(); const b = $('connect'), err = $('setup-error'); b.disabled = true; b.textContent = 'Connecting…'; err.textContent = '';
+  const l = { key: $('key').value.trim(), repo: $('repo').value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '') };
+  try {
+    if (!l.repo.includes('/')) l.repo = (await (await api('user', {}, l)).json()).login + '/' + l.repo;
+    const info = await (await api('repos/' + l.repo, {}, l)).json();
+    if (!info.private) throw new Error('public');
+    await readJSON('feed.json', l);
+    link = l; store.set('link', l); $('key').value = ''; show('feed'); await sync(); resetFeed();
+  } catch (x) {
+    err.textContent = link ? syncError : x.message === 'public' ? 'That repository is public. Make it private first, so nobody else can read your posts and reactions.' : x.status === 401 ? 'GitHub did not accept that key. Check that you copied all of it.' : x.status === 403 || x.status === 404 ? 'The key works, but it cannot open that repository. Check the repository name and the key’s access.' : x.status ? 'GitHub had a problem. Try again in a minute.' : 'No connection. Check your internet and try again.';
+  }
+  b.disabled = false; b.textContent = 'Connect';
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { stop(current); if (current) current.classList.add('paused'); if (dirty) push(); }
+  else if (link && Date.now() - lastSync > 30 * 60e3) { const n = posts.size; sync().then(() => { if (posts.size !== n) { ended = false; fill(); } }).catch(() => {}); }
+});
+addEventListener('online', () => { if (dirty) push(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+(async () => {
+  paintSound(); if (speech) speech.getVoices();
+  if (!link) return show('setup');
+  history.replaceState({ tab: 'feed' }, ''); $('feed-end').textContent = 'Loading your posts…';
+  await loadPosts().catch(() => {}); show('feed', true);
+  const n = posts.size; try { await sync(); } catch { /* shown on the page */ }
+  if (posts.size !== n) { if (n) { ended = false; fill(); } else resetFeed(); } else fill();
+})();
+}

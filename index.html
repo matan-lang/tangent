@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; worker-src 'self'; img-src 'self' data: https://upload.wikimedia.org https://thumb.wikimedia.org https://images-assets.nasa.gov https://www.artic.edu https://images.metmuseum.org; media-src https://upload.wikimedia.org https://thumb.wikimedia.org https://images-assets.nasa.gov; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1112" media="(prefers-color-scheme: dark)">
+<title>Tangent</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="feed" class="view" hidden>
+  <header class="bar"><h1>Tangent</h1></header>
+  <div id="cards"></div>
+  <p id="feed-end" class="end" hidden></p>
+</main>
+<main id="reels" class="view" hidden>
+  <div id="reel-list"></div>
+  <div class="reel-top"><h1>Reels</h1><button id="sound" aria-label="Turn sound on"></button></div>
+</main>
+<main id="topics" class="view" hidden>
+  <header class="bar"><h1>Topics</h1></header>
+  <p class="lead">Your reactions set these. Change any of them yourself.</p>
+  <div id="topic-list"></div>
+  <button id="add-topic" class="solid">Add a topic</button>
+  <section class="about">
+    <h2>Sync</h2>
+    <p id="sync-state"></p>
+    <button id="sync-now" class="soft">Sync now</button>
+    <button id="disconnect" class="soft">Disconnect this phone</button>
+  </section>
+</main>
+<main id="saved" class="view" hidden>
+  <header class="bar"><h1>Saved</h1></header>
+  <div id="saved-grid"></div>
+  <p id="saved-empty" class="end" hidden>Posts you save will show up here.</p>
+</main>
+<main id="setup" class="view" hidden>
+  <img src="icons/icon-192.png" alt="" width="72" height="72">
+  <h1>Connect your feed</h1>
+  <p>Tangent keeps your posts and reactions in a private GitHub repository. Paste an access key that can open only that repository.</p>
+  <form id="setup-form">
+    <label for="key">Access key</label>
+    <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+    <label for="repo">Repository</label>
+    <input id="repo" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="tangent-data" required>
+    <p id="setup-error" class="error" role="alert"></p>
+    <button class="solid" id="connect">Connect</button>
+  </form>
+  <p class="small">The key stays on this phone. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create a key on GitHub</a></p>
+</main>
+
+<nav id="nav" hidden></nav>
+<div id="toast" role="status" hidden><span></span><button>Undo</button></div>
+
+<dialog id="note" class="sheet">
+  <form method="dialog">
+    <label for="note-text">What should change?</label>
+    <textarea id="note-text" maxlength="600" placeholder="For example: more about animal minds"></textarea>
+    <div class="two"><button value="cancel" class="soft" formnovalidate>Cancel</button><button value="send" class="solid" id="note-send">Update my feed</button></div>
+  </form>
+</dialog>
+<dialog id="detail"><button id="detail-close" class="back" aria-label="Back"></button><div id="detail-body"></div></dialog>
+<noscript>Tangent needs JavaScript.</noscript>
+<script src="rank.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
