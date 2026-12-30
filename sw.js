@@ -1,5 +1,5 @@
 'use strict';
-const SHELL = 'tangent-shell-6', MEDIA = 'tangent-media';
+const SHELL = 'tangent-shell-7', MEDIA = 'tangent-media';
 const FILES = ['./', 'index.html', 'style.css', 'rank.js', 'app.js', 'manifest.webmanifest', 'fonts/hanken-grotesk.woff2', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('tangent-shell-') && k !== SHELL).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

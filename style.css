@@ -64,6 +64,12 @@ body.dark-ui nav{background:#0f1112;color:#fff;border-color:#0f1112;--bg:#0f1112
 .reel-top h1{font-size:22px;letter-spacing:-.4px}
 .reel-top button{width:48px;height:48px;display:grid;place-items:center;pointer-events:auto}
 .tap{position:absolute;inset:0;width:100%;height:100%}
+.drawing{width:100%;height:100%}
+.tap{touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.speed,.tip{position:absolute;left:50%;transform:translateX(-50%);padding:7px 14px;border-radius:18px;background:rgba(15,17,18,.75);color:#fff;font-size:14px;font-weight:600;white-space:nowrap;pointer-events:none}
+.speed{top:58px;display:none}.reel.fast .speed{display:block}.tip{top:58px;animation:tip 5s forwards}.reel.fast .tip{display:none}
+@keyframes tip{0%,85%{opacity:1}to{opacity:0}}
+.reel.paused .move{animation-play-state:paused!important}
 .tap span{display:none}.reel.paused .tap span{display:grid;place-items:center;position:absolute;left:50%;top:42%;width:76px;height:76px;margin:-38px;border-radius:50%;background:rgba(15,17,18,.6)}
 .tap svg{width:36px;height:36px;fill:#fff;margin-left:4px}
 .rail{position:absolute;right:4px;bottom:16px;width:76px;display:flex;flex-direction:column;gap:6px}

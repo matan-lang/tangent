@@ -225,12 +225,32 @@ function reel(p) {
   const s0 = (p.sources || []).find((s) => /^https:\/\//.test(s.url || ''));
   const link = s0 ? el('small', {}, el('a', { href: s0.url, target: '_blank', rel: 'noopener noreferrer', textContent: s0.title })) : null;
   const r = el('section', { className: 'reel', data: { post: p.id }, 'aria-label': p.title }, layers, el('div', { className: 'shade' }),
-    el('button', { type: 'button', className: 'tap', 'aria-label': 'Pause or play', on: { click: () => toggle(r) } }, el('span', {}, icon('play'))),
-    el('div', { className: 'cap' }, topic, partOf(p), line, credit, link), el('div', { className: 'rail' }, ...actions(p), lessRail(p)), el('div', { className: 'prog' }, bar));
+    el('button', { type: 'button', className: 'tap', 'aria-label': 'Pause or play', on: { click: () => { if (r.held) { r.held = false; return; } toggle(r); }, pointerdown: (e) => press(r, e), pointermove: (e) => { if (r.down && Math.hypot(e.clientX - r.down[0], e.clientY - r.down[1]) > 12 && !r.fast) release(r); }, pointerup: () => release(r), pointercancel: () => release(r), pointerleave: () => release(r), contextmenu: (e) => e.preventDefault() } }, el('span', {}, icon('play'))),
+    el('div', { className: 'cap' }, topic, partOf(p), line, credit, link), el('div', { className: 'rail' }, ...actions(p), lessRail(p)), el('div', { className: 'speed', 'aria-hidden': true, textContent: '2× speed' }), el('div', { className: 'prog' }, bar));
   Object.assign(r, { p, layers, line, credit, bar, at: 0, made: [] });
   return r;
 }
 const lessRail = (p) => { const b = lessBtn(p); b.className = ''; b.append(el('span', { textContent: 'Less' })); return b; };
+// Drawings in reels live in the page, not in an <img>, so that they can be paused and sped up.
+function drawing(s) {
+  const d = new DOMParser().parseFromString(s.src, 'image/svg+xml').documentElement, box = el('div', { className: 'drawing', role: 'img', 'aria-label': s.alt || '' });
+  if (d.nodeName !== 'svg') return picture(s);
+  for (const x of [d, ...d.querySelectorAll('*')]) { if (/^(script|foreignObject)$/i.test(x.localName)) { x.remove(); continue; } for (const a of [...x.attributes]) if (/^on/i.test(a.name) || (/href$/i.test(a.name) && !a.value.startsWith('#'))) x.removeAttribute(a.name); }
+  d.setAttribute('width', '100%'); d.setAttribute('height', '100%'); d.setAttribute('preserveAspectRatio', 'xMidYMid slice'); d.style.display = 'block';
+  const root = box.attachShadow({ mode: 'open' }); root.append(document.importNode(d, true)); box.svg = root.firstChild; return box;
+}
+// Sets how fast everything on screen moves: 0 is frozen, 1 is normal, 2 is double.
+function pace(r, rate) {
+  cancelAnimationFrame(r.frame);
+  const l = r.made[r.at]; if (!l) return;
+  const v = l.querySelector('video'), d = l.querySelector('.drawing');
+  if (v) { v.playbackRate = rate || 1; if (rate) v.play().catch(() => {}); else v.pause(); }
+  if (d && d.svg) {
+    for (const a of d.shadowRoot.getAnimations ? d.shadowRoot.getAnimations() : []) a.playbackRate = rate;
+    if (rate === 1) d.svg.unpauseAnimations(); else d.svg.pauseAnimations();
+    if (rate > 1) { let t = performance.now(); const step = (n) => { if (!d.isConnected) return; d.svg.setCurrentTime(d.svg.getCurrentTime() + ((n - t) * rate) / 1000); t = n; r.frame = requestAnimationFrame(step); }; r.frame = requestAnimationFrame(step); }
+  }
+}
 function layer(r, i) {
   const s = r.p.scenes[i];
   // A clip or photo that carries over to the next line keeps playing instead of restarting.
@@ -238,6 +258,7 @@ function layer(r, i) {
   if (r.made[i]) return r.made[i];
   const l = el('div', { className: 'layer' + (s.fit === 'contain' ? ' contain' : s.fit === 'top' ? ' top' : '') });
   if (s.type === 'video') { const v = el('video', { muted: true, loop: true, playsInline: true, preload: 'auto', src: s.src }); if (s.pos) v.style.objectPosition = s.pos; if (s.from) v.addEventListener('loadedmetadata', () => { v.currentTime = s.from; }, { once: true }); if (s.to) v.addEventListener('timeupdate', () => { if (v.currentTime > s.to) v.currentTime = s.from || 0; }); if (r.p.poster) v.poster = r.p.poster; l.append(v); }
+  else if (s.type === 'svg') l.append(drawing(s));
   else { const im = picture(s); if (s.type === 'image' && s.fit !== 'contain') im.classList.add('move'); l.append(im); }
   r.layers.append(l); return (r.made[i] = l);
 }
@@ -254,28 +275,43 @@ function lookAt(l, s) {
 function scene(r, i) {
   stopTalk(); r.at = i; const s = r.p.scenes[i], n = r.p.scenes.length, l = layer(r, i);
   if (i + 1 < n && r.p.scenes[i + 1].type !== 'video') layer(r, i + 1);
-  for (const x of new Set(r.made)) if (x) { x.classList.toggle('show', x === l); const v = x.querySelector('video'); if (v) x === l ? v.play().catch(() => {}) : v.pause(); }
+  for (const x of new Set(r.made)) if (x) { const was = x.classList.contains('show'); x.classList.toggle('show', x === l); const v = x.querySelector('video'), d = x.querySelector('.drawing'); if (v && x !== l) v.pause(); if (d && d.svg && x === l && !was) d.svg.setCurrentTime(0); }
   if (s.type === 'image' && r.p.scenes.some((x) => x.focus)) lookAt(l, s);
   r.line.textContent = s.text; r.credit.textContent = s.credit ? (s.type === 'svg' ? '' : s.type === 'video' ? 'Footage: ' : 'Image: ') + s.credit : '';
-  const ms = Math.max(3400, s.text.split(/\s+/).length * 370 + 900), turn = (r.turn = {});
-  const go = () => { if (r.turn !== turn || current !== r || r.classList.contains('paused')) return; scene(r, (i + 1) % n); };
-  r.bar.style.transition = 'none'; r.bar.style.width = (i / n) * 100 + '%'; void r.bar.offsetWidth; r.bar.style.transition = `width ${ms}ms linear`; r.bar.style.width = ((i + 1) / n) * 100 + '%';
-  clearTimeout(r.timer);
-  if (sound && speech) {
-    const u = new SpeechSynthesisUtterance(s.text); u.lang = 'en-US';
-    const v = speech.getVoices().filter((x) => /^en/i.test(x.lang)); u.voice = v.find((x) => /natural|neural|enhanced/i.test(x.name)) || v.find((x) => /en[-_]US/i.test(x.lang)) || v[0] || null;
-    u.onend = () => { r.timer = setTimeout(go, 350); }; r.voice = u;
-    speech.speak(u); r.timer = setTimeout(go, ms * 2.2); // in case the phone never says it has finished
-  } else r.timer = setTimeout(go, ms);
+  r.ms = Math.max(3400, s.text.split(/\s+/).length * 370 + 900); r.done = 0; r.char = 0; run(r);
 }
-function stopTalk() { if (current && current.voice) { current.voice.onend = null; current.voice = null; } if (speech) speech.cancel(); }
-function stop(r) { if (!r) return; stopTalk(); clearTimeout(r.timer); r.turn = null; r.querySelectorAll('video').forEach((v) => v.pause()); }
+// Plays the current line from wherever it was left.
+function run(r) {
+  const s = r.p.scenes[r.at], n = r.p.scenes.length, i = r.at, rate = r.fast ? 2 : 1, left = Math.max(0, r.ms - r.done) / rate, turn = (r.turn = {});
+  r.from = performance.now(); pace(r, rate); clearTimeout(r.timer);
+  const go = () => { if (r.turn !== turn || current !== r || r.classList.contains('paused')) return; scene(r, (i + 1) % n); };
+  r.bar.style.transition = 'none'; r.bar.style.width = ((i + Math.min(1, r.done / r.ms)) / n) * 100 + '%'; void r.bar.offsetWidth; r.bar.style.transition = `width ${left}ms linear`; r.bar.style.width = ((i + 1) / n) * 100 + '%';
+  const said = r.char, rest = s.text.slice(said);
+  if (sound && speech && rest.trim()) {
+    const u = new SpeechSynthesisUtterance(rest); u.lang = 'en-US'; u.rate = rate === 2 ? 1.8 : 1;
+    const v = speech.getVoices().filter((x) => /^en/i.test(x.lang)); u.voice = v.find((x) => /natural|neural|enhanced/i.test(x.name)) || v.find((x) => /en[-_]US/i.test(x.lang)) || v[0] || null;
+    u.onboundary = (e) => { if (r.turn === turn) r.char = said + e.charIndex; };
+    u.onend = () => { r.timer = setTimeout(go, 350 / rate); }; r.voice = u;
+    speech.speak(u); r.timer = setTimeout(go, Math.max(left, 1500) * 2.2); // in case the phone never says it has finished
+  } else r.timer = setTimeout(go, left);
+}
+function stopTalk() { if (current && current.voice) { current.voice.onend = current.voice.onboundary = null; current.voice = null; } if (speech) speech.cancel(); }
+// Stops the clock but remembers how far the line had got.
+function hold(r) { stopTalk(); clearTimeout(r.timer); if (r.turn) r.done = Math.min(r.ms, r.done + (performance.now() - r.from) * (r.fast ? 2 : 1)); r.turn = null; }
+function stop(r) { if (!r) return; hold(r); r.fast = false; r.classList.remove('fast'); pace(r, 0); r.bar.style.transition = 'none'; r.bar.style.width = ((r.at + r.done / r.ms) / r.p.scenes.length) * 100 + '%'; }
+function press(r, e) {
+  if (e.button) return; r.held = false; r.down = [e.clientX, e.clientY]; clearTimeout(r.press);
+  r.press = setTimeout(() => { if (r !== current || !r.down) return; r.held = true; hold(r); r.classList.remove('paused'); r.fast = true; r.classList.add('fast'); tipSeen(); run(r); }, 280);
+}
+function release(r) { clearTimeout(r.press); r.down = null; if (r.fast) { hold(r); r.fast = false; r.classList.remove('fast'); if (r === current) run(r); } }
+const tipSeen = () => { store.set('reelTip', (store.get('reelTip', 0) || 0) + 1); document.querySelectorAll('.tip').forEach((x) => x.remove()); };
 function start(r) {
   if (current === r) return; stop(current); if (current) { drop(current); } current = r; if (!r) return;
   r.classList.remove('paused'); r._from = performance.now(); scene(r, 0); moreReels();
+  if (store.get('reelTip', 0) < 3 && !r.querySelector('.tip')) { r.append(el('div', { className: 'tip', textContent: 'Tap to pause. Hold for double speed.' })); store.set('reelTip', store.get('reelTip', 0) + 1); }
 }
 function drop(r) { for (const x of new Set(r.made)) x && x.remove(); r.made = []; const p = r.p; Rank.use(S, 'r'); const again = S.seen[p.id]; delete S.seen[p.id]; S.seen[p.id] = today(); if (!again) Rank.passed(S, p, performance.now() - r._from); changed(); }
-function toggle(r) { if (r !== current) return; if (r.classList.toggle('paused')) { stop(r); const w = r.bar.getBoundingClientRect().width; r.bar.style.transition = 'none'; r.bar.style.width = w + 'px'; } else scene(r, r.at); }
+function toggle(r) { if (r !== current) return; if (r.classList.toggle('paused')) stop(r); else run(r); }
 const reelWatch = new IntersectionObserver((list) => { for (const e of list) if (e.isIntersecting && !$('reels').hidden) start(e.target); }, { root: $('reel-list'), threshold: 0.7 });
 function moreReels(first) {
   const box = $('reel-list'), pool = [...posts.values()].filter((p) => p.form === 'reel');
