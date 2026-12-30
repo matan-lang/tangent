@@ -112,7 +112,7 @@ function toast(text, undo) {
 }
 
 /* ---------- actions shared by posts and reels ---------- */
-const ACTS = [['like', 'Like', 'Like, show more like this'], ['know', 'Explain deeper', 'Explain this deeper'], ['hard', 'Too hard', 'Too hard, keep it simpler later'], ['note', 'Write', 'Write what should change'], ['save', 'Save', 'Save']];
+const ACTS = [['like', 'Like', 'Like, show more like this'], ['know', 'Deeper', 'Explain this deeper'], ['hard', 'Too hard', 'Too hard, keep it simpler later'], ['note', 'Write', 'Write what should change'], ['save', 'Save', 'Save']];
 const deeperOf = (p) => [...posts.values()].find((x) => x.follows === p.id && (x.level || 2) >= (p.level || 2));
 const isOn = (a, p) => (a === 'like' ? !!S.liked[p.id] : a === 'save' ? !!S.saved[p.id] : a === 'know' ? S.lv[p.id] === 1 : a === 'hard' ? S.lv[p.id] === -1 : a === 'less' ? !!S.less[p.id] : false);
 function act(a, p) {
@@ -182,6 +182,7 @@ function card(p) {
   text.append(sources(p));
   return el('article', { className: 'card', data: { post: p.id } }, box, el('div', { className: 'acts' }, ...actions(p)), text);
 }
+const today = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 6e4) / 864e5);
 let shown = [], ended = false, filling = false;
 const watch = new IntersectionObserver((list) => {
   for (const e of list) {
@@ -189,7 +190,7 @@ const watch = new IntersectionObserver((list) => {
     if (e.isIntersecting && !c._from) c._from = performance.now();
     else if (!e.isIntersecting && c._from) {
       const ms = performance.now() - c._from; c._from = 0;
-      if (!S.seen[p.id]) { Rank.use(S, 'p'); S.seen[p.id] = Math.floor(Date.now() / 864e5); if (e.boundingClientRect.top < 0) Rank.passed(S, p, ms); changed(); }
+      if (!S.seen[p.id]) { Rank.use(S, 'p'); S.seen[p.id] = today(); if (e.boundingClientRect.top < 0) Rank.passed(S, p, ms); changed(); }
     }
   }
 }, { root: $('feed'), rootMargin: '-35% 0px -35% 0px' });
@@ -240,10 +241,21 @@ function layer(r, i) {
   else { const im = picture(s); if (s.type === 'image' && s.fit !== 'contain') im.classList.add('move'); l.append(im); }
   r.layers.append(l); return (r.made[i] = l);
 }
+// Moves a photo so that one spot in it (focus, as shares of its width and height) sits above the caption.
+function lookAt(l, s) {
+  const im = l.querySelector('img'), w = l.clientWidth, h = im.clientHeight, [fx, fy] = s.focus || [0.5, 0.5], z = s.zoom || 1; if (!w || !h) return;
+  const c = Math.max(w / s.w, h / s.h), W = s.w * c, H = s.h * c, put = (v, max) => Math.min(Math.max(v, 0), max);
+  const ox = put(fx * W - w / 2, W - w), oy = put(fy * H - h / 2, H - h), from = (p, to, max) => (z > 1 ? put((z * p - to) / (z - 1), max) : max / 2);
+  im.classList.remove('move'); im.classList.add('look');
+  im.style.objectPosition = `${W - w > 1 ? (ox / (W - w)) * 100 : 50}% ${H - h > 1 ? (oy / (H - h)) * 100 : 50}%`;
+  const a = from(fx * W - ox, w * 0.45, w), b = from(fy * H - oy, l.clientHeight * 0.32, h);
+  im.style.transform = `translate(${a * (1 - z)}px, ${b * (1 - z)}px) scale(${z})`;
+}
 function scene(r, i) {
   stopTalk(); r.at = i; const s = r.p.scenes[i], n = r.p.scenes.length, l = layer(r, i);
   if (i + 1 < n && r.p.scenes[i + 1].type !== 'video') layer(r, i + 1);
   for (const x of new Set(r.made)) if (x) { x.classList.toggle('show', x === l); const v = x.querySelector('video'); if (v) x === l ? v.play().catch(() => {}) : v.pause(); }
+  if (s.type === 'image' && r.p.scenes.some((x) => x.focus)) lookAt(l, s);
   r.line.textContent = s.text; r.credit.textContent = s.credit ? (s.type === 'svg' ? '' : s.type === 'video' ? 'Footage: ' : 'Image: ') + s.credit : '';
   const ms = Math.max(3400, s.text.split(/\s+/).length * 370 + 900), turn = (r.turn = {});
   const go = () => { if (r.turn !== turn || current !== r || r.classList.contains('paused')) return; scene(r, (i + 1) % n); };
@@ -262,7 +274,7 @@ function start(r) {
   if (current === r) return; stop(current); if (current) { drop(current); } current = r; if (!r) return;
   r.classList.remove('paused'); r._from = performance.now(); scene(r, 0); moreReels();
 }
-function drop(r) { for (const x of new Set(r.made)) x && x.remove(); r.made = []; const p = r.p; Rank.use(S, 'r'); if (!S.seen[p.id]) { S.seen[p.id] = Math.floor(Date.now() / 864e5); Rank.passed(S, p, performance.now() - r._from); } changed(); }
+function drop(r) { for (const x of new Set(r.made)) x && x.remove(); r.made = []; const p = r.p; Rank.use(S, 'r'); const again = S.seen[p.id]; delete S.seen[p.id]; S.seen[p.id] = today(); if (!again) Rank.passed(S, p, performance.now() - r._from); changed(); }
 function toggle(r) { if (r !== current) return; if (r.classList.toggle('paused')) { stop(r); const w = r.bar.getBoundingClientRect().width; r.bar.style.transition = 'none'; r.bar.style.width = w + 'px'; } else scene(r, r.at); }
 const reelWatch = new IntersectionObserver((list) => { for (const e of list) if (e.isIntersecting && !$('reels').hidden) start(e.target); }, { root: $('reel-list'), threshold: 0.7 });
 function moreReels(first) {
@@ -316,17 +328,35 @@ $('disconnect').addEventListener('click', async (e) => {
 });
 
 /* ---------- saved ---------- */
+let keepView = 'saved', older = 60, sift = 'all';
+const SIFT = [['all', 'All'], ['like', 'Liked'], ['know', 'Deeper'], ['hard', 'Too hard'], ['less', 'Not interested']];
+const dayName = (d) => { const n = today() - d; return n <= 0 ? 'Today' : n === 1 ? 'Yesterday' : new Date(d * 864e5).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }); };
 function drawSaved() {
-  const g = $('saved-grid'); g.textContent = '';
-  const list = Object.entries(S.saved).sort((a, b) => b[1].at - a[1].at).map(([id]) => posts.get(id)).filter(Boolean);
-  for (const p of list) { const m = cover(p); g.append(el('button', { type: 'button', on: { click: () => openDetail(p) } }, m ? picture(m, true) : null, el('span', { textContent: p.title }))); }
-  $('saved-empty').hidden = !!list.length;
+  const g = $('saved-grid'), hist = keepView === 'history'; g.textContent = '';
+  for (const b of $('keep').children) b.setAttribute('aria-pressed', b.dataset.view === keepView);
+  // Seen posts are stored in the order they were seen, so the newest are last.
+  // A post you reacted to but have not scrolled past yet counts as today's.
+  const reacted = [...posts.values()].filter((p) => !S.seen[p.id] && SIFT.some(([a]) => isOn(a, p))).map((p) => p.id);
+  const past = [...reacted, ...Object.keys(S.seen).reverse()].filter((id) => posts.has(id)), only = (a) => (a === 'all' ? past : past.filter((id) => isOn(a, posts.get(id))));
+  $('sift').hidden = !hist;
+  $('sift').replaceChildren(...SIFT.map(([a, name]) => { const n = only(a).length; return el('button', { type: 'button', 'aria-pressed': a === sift, on: { click: () => { sift = a; older = 60; drawSaved(); [...$('sift').children].find((x) => x.getAttribute('aria-pressed') === 'true').focus({ preventScroll: true }); } } }, a === 'all' ? null : icon(a), n && a !== 'all' ? `${name} ${n}` : name); }));
+  const list = (hist ? only(sift) : Object.entries(S.saved).sort((a, b) => b[1].at - a[1].at).map(([id]) => id)).map((id) => posts.get(id)).filter(Boolean);
+  let day = null;
+  for (const p of hist ? list.slice(0, older) : list) {
+    const seenOn = S.seen[p.id] || today();
+    if (hist && seenOn !== day) { day = seenOn; g.append(el('h2', { textContent: dayName(day) })); }
+    const m = cover(p), k = p.form === 'reel' ? icon('play') : null; if (k) k.classList.add('kind');
+    g.append(el('button', { type: 'button', on: { click: () => openDetail(p) } }, m ? picture(m, true) : null, k, el('span', { textContent: p.title })));
+  }
+  if (hist && list.length > older) g.append(el('button', { type: 'button', className: 'soft more', textContent: 'Show older', on: { click: () => { older += 60; drawSaved(); } } }));
+  $('saved-empty').hidden = !!list.length; $('saved-empty').textContent = hist ? { all: 'Posts and reels you have seen will show up here.', like: 'Nothing liked yet.', know: 'Tap Deeper on a post to ask for the next part.', hard: 'Nothing marked too hard.', less: 'Nothing marked not interested.' }[sift] : 'Posts you save will show up here.';
 }
+for (const [v, name] of [['saved', 'Saved'], ['history', 'History']]) $('keep').append(el('button', { type: 'button', textContent: name, data: { view: v }, on: { click: () => { keepView = v; older = 60; $('saved').scrollTop = 0; drawSaved(); } } }));
 function openDetail(p) {
   if (p.form === 'reel') return openReel(p);
   if (current) { current.classList.add('paused'); stop(current); }
   $('detail-body').replaceChildren(card(p)); paint(p); if (!$('detail').open) $('detail').showModal(); $('detail').scrollTop = 0;
-  if (!S.seen[p.id]) { S.seen[p.id] = Math.floor(Date.now() / 864e5); Rank.use(S, 'p'); changed(); }
+  if (!S.seen[p.id]) { S.seen[p.id] = today(); Rank.use(S, 'p'); changed(); }
 }
 $('detail-close').append(icon('back'));
 $('detail-close').addEventListener('click', () => $('detail').close());
@@ -350,7 +380,7 @@ $('note').addEventListener('close', () => {
 });
 
 /* ---------- moving around ---------- */
-const TABS = [['feed', 'Feed', '<path class="f" d="M4 11l8-7 8 7v9h-5.500v-5.500h-5V20H4z"/>'], ['reels', 'Reels', '<rect class="f" x="3.500" y="3.500" width="17" height="17" rx="4.500"/><path class="n" d="M10 8.500v7l5.500-3.500z"/>'], ['topics', 'Topics', '<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle class="f" cx="15" cy="8" r="2"/><circle class="f" cx="9" cy="16" r="2"/>'], ['saved', 'Saved', '<path class="f" d="M6 4h12v16.500l-6-4.800-6 4.800z"/>']];
+const TABS = [['feed', 'Feed', '<path class="f" d="M4 11l8-7 8 7v9h-5.500v-5.500h-5V20H4z"/>'], ['reels', 'Reels', '<rect class="f" x="3.500" y="3.500" width="17" height="17" rx="4.500"/><path class="n" d="M10 8.500v7l5.500-3.500z"/>'], ['topics', 'Topics', '<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle class="f" cx="15" cy="8" r="2"/><circle class="f" cx="9" cy="16" r="2"/>'], ['saved', 'Saved and history', '<path class="f" d="M6 4h12v16.500l-6-4.800-6 4.800z"/>']];
 for (const [id, name, art] of TABS) { const b = el('button', { type: 'button', 'aria-label': name, data: { tab: id }, on: { click: () => { if (!$(id).hidden) { if (id === 'feed') $('feed').scrollTo({ top: 0, behavior: 'smooth' }); return; } show(id); } } }); b.innerHTML = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${art}</svg>`; $('nav').append(b); }
 function show(id, fromBack) {
   for (const [t] of TABS) $(t).hidden = t !== id;
