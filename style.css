@@ -136,3 +136,12 @@ dialog::backdrop{background:rgba(15,17,18,.45)}
 #topic-list .name small,.hit small{display:block;color:var(--dim);font-size:13px;font-weight:400}
 #topic-list .found{font-size:17px;padding:24px 16px 6px}
 .hit{display:flex;gap:10px;align-items:center;width:100%;min-height:52px;padding:8px 16px;text-align:start;font-weight:600;line-height:1.3;border-top:1px solid var(--line)}.hit svg{flex:none;width:20px;height:20px}
+
+#topic-name{display:block;width:100%;height:48px;margin:12px 0 0;padding:0 14px;border:1px solid light-dark(#8b9195,#6b7276);border-radius:12px;background:var(--bg);color:inherit;font-size:16px}
+.edit{display:flex;flex-wrap:wrap;gap:8px;margin:0 16px;padding:10px 0 10px calc(var(--d) * 20px);border-bottom:1px solid var(--line)}.edit button{min-height:44px;font-size:15px}
+.restore{min-height:44px;padding:0 4px;color:var(--red);font-weight:600}
+
+#open-search{margin-inline-start:auto;width:48px;height:48px;margin-inline-end:-12px;display:grid;place-items:center}
+
+.edit button{padding:0 14px}
+.before{font-size:17px;padding:26px 16px 18px;border-top:1px solid var(--line)}

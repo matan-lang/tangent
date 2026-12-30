@@ -8,7 +8,7 @@ const Rank = (() => {
   const LIM = [[-4, 3], [-2.5, 2], [-2, 1.5]];
   const RARE = -1.1; // below this a post only gets an occasional slot
 
-  const blank = () => ({ v: 1, updated: 0, weights: {}, levels: {}, seen: {}, liked: {}, saved: {}, lv: {}, less: {}, skips: {}, events: [], notes: [], tuned: {}, usage: {}, slot: 0, shares: {} });
+  const blank = () => ({ v: 1, updated: 0, weights: {}, levels: {}, seen: {}, liked: {}, saved: {}, lv: {}, less: {}, skips: {}, events: [], notes: [], tuned: {}, usage: {}, slot: 0, shares: {}, mine: {}, gone: {} });
 
   function nudge(s, k, d) {
     const depth = k.split(' > ').length - 1, [a, b] = LIM[Math.min(depth, 2)];
@@ -130,7 +130,7 @@ const Rank = (() => {
     if (s.slot % 25 && open.some((p) => !rare(p))) open = open.filter((p) => !rare(p));
     const last = recent.slice(-7), near = new Set(last.slice(-2).map((p) => p.path[0])), best = (l) => l.map((p) => [score(s, p, now), p]).sort((a, b) => b[0] - a[0])[0][1];
     // Things that were asked for come first: deeper parts, then posts written for a note.
-    const asked = open.filter((p) => (p.follows && s.lv[p.follows]) || p.note).filter((p) => !last.length || last[last.length - 1].path[0] !== p.path[0]);
+    const asked = open.filter((p) => (p.follows && s.lv[p.follows]) || p.note || (s.fresh || []).some((k) => key(p.path, k.split(' > ').length) === k)).filter((p) => !last.length || last[last.length - 1].path[0] !== p.path[0]);
     if (asked.length) return best(asked);
     const tops = [...new Set(open.map((p) => p.path[0]))]; let t = null;
     if (s.slot % DISCOVER === 0 && tops.length > 3) { // the topics seen least lately, unless they were turned down

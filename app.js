@@ -12,6 +12,7 @@ const el = (tag, props = {}, ...kids) => {
 };
 const RING = 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z';
 const ICON = {
+  search: 'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.300 15.300L20.500 20.500',
   like: 'M12 20.5s-8-4.900-8.800-10.200C2.700 7 5 4.500 7.600 4.500c1.900 0 3.500 1.100 4.400 2.900.900-1.800 2.500-2.900 4.400-2.900 2.600 0 4.900 2.500 4.400 5.800C20 15.600 12 20.500 12 20.500z',
   know: 'M12 3.500l8.500 4.700-8.500 4.700-8.500-4.700zM3.500 12.300l8.500 4.700 8.500-4.700M3.500 16.200l8.500 4.700 8.500-4.700', hard: RING + 'M9.300 9.600a2.800 2.800 0 1 1 4.100 2.500c-1 .500-1.400 1-1.400 2M12 17v.010', less: RING + 'M8 12h8',
   note: 'M4 20l1-4.500L16.500 4l3.500 3.500L8.500 19z', save: 'M6 4h12v16.500l-6-4.800-6 4.800z', play: 'M8 5v14l11-7z', back: 'M15 5l-7 7 7 7', go: 'M9 5l7 7-7 7',
@@ -130,8 +131,14 @@ function sharesNow() {
   }
   return taste.sh;
 }
+// Topics added by hand whose first posts haven't been seen yet: those posts come first.
+function freshTopics() {
+  const keys = Object.keys(S.mine).filter((k) => !S.gone[k]); if (!keys.length) return [];
+  const met = Object.keys(S.seen).map((id) => posts.get(id)).filter(Boolean);
+  return keys.filter((k) => !met.some((p) => Rank.key(p.path, k.split(' > ').length) === k));
+}
 function choose(pool, recent) {
-  const sh = sharesNow(), v = { ...S, ...taste, seen: S.seen }, past = Object.keys(S.seen).slice(-60).map((id) => posts.get(id)).filter((p) => p && p.path[0] !== 'News').map((p) => p.path[0]);
+  const sh = sharesNow(), v = { ...S, ...taste, seen: S.seen, fresh: freshTopics() }, past = Object.keys(S.seen).slice(-60).map((id) => posts.get(id)).filter((p) => p && p.path[0] !== 'News').map((p) => p.path[0]);
   const p = Rank.next(v, pool, recent, sh, past); S.slot = v.slot; return p;
 }
 // "Not interested" is the one tap that counts straight away, and only for its own subject.
@@ -175,7 +182,10 @@ const dateOf = (iso) => new Date(iso + 'T12:00').toLocaleDateString('en-GB', { d
 
 // Say what is being taught: "Physics · Uncertainty".
 const naming = (p) => p.path[0] + (p.path.length > 1 ? ' · ' + p.path[p.path.length - 1] : '');
-const learning = () => [...posts.values()].filter((p) => p.path[0] !== 'News');
+// Topics the reader deleted (S.gone) disappear with everything inside them; History and Saved keep what was seen.
+const isGone = (path) => path.some((_, i) => S.gone[Rank.key(path, i + 1)]);
+const live = () => [...posts.values()].filter((p) => !isGone(p.path));
+const learning = () => live().filter((p) => p.path[0] !== 'News');
 const classics = () => new Set(feedInfo.classics || []);
 const isClassic = (p, set) => p.classic || !!p.follows || set.has(p.id);
 // A question to check yourself, with the answer hidden until tapped.
@@ -220,29 +230,29 @@ const watch = new IntersectionObserver((list) => {
 }, { root: $('feed'), rootMargin: '-35% 0px -35% 0px' });
 // Topics picked above the feed. Empty means everything; it starts empty each time the app opens.
 const pick = new Set();
-let drawnFor = -1;
-const inPick = (p) => !pick.size || pick.has(p.path[0]);
+let drawnFor = -1, seenBefore = null;
+const inPick = (p) => !pick.size || p.path.some((_, i) => pick.has(Rank.key(p.path, i + 1)));
 function drawPick() {
   const sh = new Map(sharesNow().top); sh.set('News', 1); // news keeps the first place
   drawnFor = posts.size;
-  const n = new Map(); for (const p of posts.values()) { n.set(p.path[0], (n.get(p.path[0]) || 0) + 1); }
-  for (const t of pick) if (!n.has(t)) pick.delete(t);
+  const n = new Map(); for (const p of live()) { n.set(p.path[0], (n.get(p.path[0]) || 0) + 1); }
+  for (const t of pick) if (!live().some((p) => Rank.key(p.path, t.split(' > ').length) === t)) pick.delete(t);
   // Topics you like most come first, then the ones with most to read.
   const names = [...n.keys()].sort((a, b) => sh.get(b) - sh.get(a) || n.get(b) - n.get(a) || a.localeCompare(b)), box = $('pick'), x = box.scrollLeft;
   const mark = () => { for (const b of box.children) b.setAttribute('aria-pressed', b.dataset.t ? pick.has(b.dataset.t) : !pick.size); };
   box.hidden = !n.size;
-  box.replaceChildren(...['', ...names].map((t) => el('button', { type: 'button', textContent: t || 'All', data: { t }, on: { click: () => { if (!t) { pick.clear(); box.scrollTo({ left: 0, behavior: 'smooth' }); } else if (!pick.delete(t)) pick.add(t); mark(); resetFeed(); } } })));
+  box.replaceChildren(...['', ...[...pick].filter((t) => t.includes(' > ')), ...names].map((t) => el('button', { type: 'button', textContent: t.split(' > ').pop() || 'All', data: { t }, on: { click: () => { if (!t) { pick.clear(); box.scrollTo({ left: 0, behavior: 'smooth' }); } else if (!pick.delete(t)) pick.add(t); mark(); resetFeed(); } } })));
   mark(); box.scrollLeft = x;
 }
 /* News: what happened in Israel and the world. Recent stories the reader hasn't seen are dealt out through the feed,
    biggest first; after a few days they leave it. They don't take part in the topic shares. */
 function newsNext(done, form) {
-  const w = (k) => S.weights[k] || 0, had = new Set(done.map((p) => p.id)), days = (p) => (Date.now() - Date.parse(p.news)) / 864e5, only = pick.has('News');
+  const w = (k) => S.weights[k] || 0, had = new Set(done.map((p) => p.id)), days = (p) => (Date.now() - Date.parse(p.news)) / 864e5, only = [...pick].some((t) => t.split(' > ')[0] === 'News');
   if ((pick.size && !only) || (!only && w('News') <= -2.5)) return null;
-  const l = [...posts.values()].filter((p) => p.path[0] === 'News' && (only || !S.seen[p.id]) && !had.has(p.id) && (!form || p.form === form) && days(p) < (only ? 15 : 4) && (only || w(Rank.key(p.path, 2)) > -2));
+  const l = live().filter((p) => p.path[0] === 'News' && (only || !S.seen[p.id]) && !had.has(p.id) && (!form || p.form === form) && days(p) < (only ? 15 : 4) && (only ? inPick(p) : w(Rank.key(p.path, 2)) > -2));
   return l.sort((a, b) => !!S.seen[a.id] - !!S.seen[b.id] || b.news.localeCompare(a.news))[0] || null; // the sort keeps the writer's order within a day
 }
-const newsGap = () => (pick.has('News') ? (pick.size > 1 ? 2 : 1) : (S.weights.News || 0) <= -1 ? 8 : (S.weights.News || 0) >= 1 ? 2 : 3);
+const newsGap = () => ([...pick].some((t) => t.split(' > ')[0] === 'News') ? (pick.size > 1 ? 2 : 1) : (S.weights.News || 0) <= -1 ? 8 : (S.weights.News || 0) >= 1 ? 2 : 3);
 function fill() {
   if (filling || $('feed').hidden) return; filling = true;
   if (drawnFor !== posts.size) drawPick();
@@ -251,16 +261,22 @@ function fill() {
     // Three of every four are classics; the rest are news and other finds.
     const n = shown.length, set = classics(), form = (p) => (n % 6 === 4 ? p.form === 'reel' : p.form !== 'reel'), any = learning().filter(inPick), all = any.filter(form);
     const p = (n % newsGap() === 0 && newsNext(shown)) || choose(all.filter((x) => isClassic(x, set) === (n % 4 !== 3)), shown) || choose(all, shown) || choose(any, shown);
-    if (!p) { ended = true; break; }
-    shown.push(p); const c = card(p); $('cards').append(c); paint(p); watch.observe(c);
+    if (!p && pick.size && !seenBefore) { // chosen topics go on with what was already read
+      seenBefore = live().filter((x) => inPick(x) && S.seen[x.id] && !shown.includes(x)).sort((a, b) => S.seen[b.id] - S.seen[a.id]);
+      if (seenBefore.length) $('cards').append(el('h2', { className: 'before', textContent: shown.length ? 'You’ve seen these before' : 'Nothing new here. You’ve seen these before' }));
+    }
+    const q = p || (seenBefore && seenBefore.shift());
+    if (!q) { ended = true; break; }
+    shown.push(q); const c = card(q); $('cards').append(c); paint(q); watch.observe(c);
   }
   filling = false;
   const end = $('feed-end'); end.hidden = !ended;
-  end.textContent = posts.size && pick.size ? `That’s everything new in ${new Intl.ListFormat('en').format(pick)}. Choose another topic, or tap All.` : posts.size ? 'That’s everything for now. New posts arrive with the next batch.' : syncError || 'Loading your posts…';
+  end.textContent = posts.size && pick.size ? `That’s everything in ${new Intl.ListFormat('en').format([...pick].map((t) => t.split(' > ').pop()))}. Choose another topic, or tap All.` : posts.size ? 'That’s everything for now. New posts arrive with the next batch.' : syncError || 'Loading your posts…';
 }
 // After a reaction, cards further down that haven't been reached are chosen again.
 function queueStale() {
   const f = $('feed'); if (f.hidden) return;
+  if (seenBefore) return;
   const limit = f.scrollTop + f.clientHeight * 1.2;
   while (shown.length && $('cards').lastElementChild && $('cards').lastElementChild.offsetTop > limit) { const c = $('cards').lastElementChild; watch.unobserve(c); c.remove(); shown.pop(); }
   ended = false; fill();
@@ -385,7 +401,8 @@ const open = new Set();
 // Every topic with what is inside it, however deep.
 function tree() {
   const root = new Map(), at = (path) => { let m = root, k = ''; for (const x of path) { k = k ? k + ' > ' + x : x; if (!m.has(x)) m.set(x, { key: k, name: x, n: 0, kids: new Map() }); const o = m.get(x); o.n++; m = o.kids; } };
-  for (const p of learning()) at(p.path); for (const k of Object.keys(S.weights)) at(k.split(' > ')); for (const p of posts.values()) if (p.path[0] === 'News') at(p.path.slice(0, 2)); if (!root.has('News')) at(['News']);
+  for (const p of learning()) at(p.path); for (const p of live()) if (p.path[0] === 'News') at(p.path.slice(0, 2));
+  for (const k of [...Object.keys(S.weights), ...Object.keys(S.mine), 'News']) { const path = k.split(' > '); if (!isGone(path)) at(path); }
   return root;
 }
 const byName = (m) => [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -397,28 +414,64 @@ function drawTopics() {
   const share = (o) => pc(sh.top.get(o.key) ?? sh.sub.get(o.key)), out = [];
   const row = (o, d, flat) => {
     const kids = flat ? [] : byName(o.kids), up = o.key.split(' > ').slice(0, -1).join(' · ');
-    const name = kids.length ? el('button', { type: 'button', className: 'name', 'aria-expanded': open.has(o.key), on: { click: () => { open.has(o.key) ? open.delete(o.key) : open.add(o.key); drawTopics(); [...box.querySelectorAll('.name')].find((x) => x.dataset.k === o.key)?.focus({ preventScroll: true }); } }, data: { k: o.key } }, o.name, share(o), icon('go')) : el('span', { className: 'name' }, el('span', {}, o.name, flat && up ? el('small', { textContent: up }) : null), share(o));
+    const again = () => { drawTopics(); [...box.querySelectorAll('.name')].find((x) => x.dataset.k === o.key)?.focus({ preventScroll: true }); };
+    const waiting = S.mine[o.key] && ![...posts.values()].some((p) => Rank.key(p.path, o.key.split(' > ').length) === o.key);
+    const name = el('button', { type: 'button', className: 'name', 'aria-expanded': open.has(o.key), on: { click: () => { open.has(o.key) ? open.delete(o.key) : open.add(o.key); again(); } }, data: { k: o.key } }, el('span', {}, o.name, flat && up ? el('small', { textContent: up }) : waiting ? el('small', { textContent: 'First posts come with the next batch' }) : null), waiting ? null : share(o), icon('go'));
     const r = el('div', { className: 'row' + (d ? ' sub' : '') }, name, often(o.key)); r.style.setProperty('--d', d); out.push(r);
-    if (open.has(o.key)) for (const k of kids) row(k, d + 1);
+    if (!open.has(o.key)) return;
+    for (const k of kids) row(k, d + 1);
+    const deep = o.key.split(' > ').length, e = el('div', { className: 'edit' }, waiting ? null : el('button', { type: 'button', className: 'soft', textContent: 'Show in feed', on: { click: () => { pick.clear(); pick.add(o.key); drawPick(); $('pick').scrollLeft = 0; show('feed'); resetFeed(); } } }), deep < 4 ? el('button', { type: 'button', className: 'soft', textContent: 'Add subtopic', 'aria-label': 'Add a subtopic to ' + o.name, on: { click: () => askTopic(o.key) } }) : null, el('button', { type: 'button', className: 'soft', textContent: 'Delete', 'aria-label': 'Delete ' + o.name, on: { click: () => remove(o.key) } }));
+    e.style.setProperty('--d', d + 1); out.push(e);
   };
   if (!find) for (const o of byName(tree())) row(o, 0);
   else {
     const hit = [], walk = (m) => { for (const o of m.values()) { if (plain(o.name).includes(find)) hit.push(o); walk(o.kids); } }; walk(tree());
     hit.sort((a, b) => plain(b.name).startsWith(find) - plain(a.name).startsWith(find) || a.key.split(' > ').length - b.key.split(' > ').length || a.name.localeCompare(b.name)).slice(0, 25).forEach((o) => row(o, 0, true));
     const near = (p) => (plain(p.title).includes(find) ? 3 : p.path.some((x) => plain(x).includes(find)) ? 2 : find.length > 3 && (' ' + plain(p.body || p.scenes.map((x) => x.text).join(' '))).includes(' ' + find) ? 1 : 0);
-    const found = [...posts.values()].map((p) => [near(p), p]).filter((x) => x[0]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+    const found = live().map((p) => [near(p), p]).filter((x) => x[0]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
     if (found.length) out.push(el('h2', { className: 'found', textContent: found.length === 1 ? '1 post or reel' : found.length + ' posts and reels' }), ...found.slice(0, 40).map((p) => el('button', { type: 'button', className: 'hit', on: { click: () => openDetail(p) } }, p.form === 'reel' ? icon('play') : null, el('span', {}, p.title, el('small', { textContent: naming(p) })))));
     if (!out.length) out.push(el('p', { className: 'end', textContent: `Nothing on “${$('find').value.trim()}” yet. Add it as a topic below.` }));
   }
+  const gone = find ? [] : Object.keys(S.gone).sort();
+  if (gone.length) out.push(el('h2', { className: 'found', textContent: 'Deleted' }), ...gone.map((k) => el('div', { className: 'row' }, el('span', { className: 'name' }, el('span', {}, k.split(' > ').pop(), k.includes(' > ') ? el('small', { textContent: k.split(' > ').slice(0, -1).join(' · ') }) : null)), el('button', { type: 'button', className: 'restore', textContent: 'Restore', 'aria-label': 'Restore ' + k.split(' > ').pop(), on: { click: () => { delete S.gone[k]; retopic(); } } }))));
   box.replaceChildren(...out);
 }
+function retopic() { changed(); freshTaste(); drawnFor = -1; resetFeed(); drawTopics(); }
+function remove(k) {
+  const mine = Object.keys(S.mine).filter((x) => x === k || x.startsWith(k + ' > ')).map((x) => [x, S.mine[x]]), had = Object.keys(S.gone).filter((x) => x.startsWith(k + ' > ')).map((x) => [x, S.gone[x]]);
+  // A topic that was only ever a name can simply go; one with posts is remembered as deleted, so that no new ones are written.
+  const real = [...posts.values()].some((p) => Rank.key(p.path, k.split(' > ').length) === k) || k === 'News';
+  for (const [x] of mine) delete S.mine[x]; for (const [x] of had) delete S.gone[x]; if (real) S.gone[k] = Date.now(); else { const w = Object.keys(S.weights).filter((x) => x === k || x.startsWith(k + ' > ')); for (const x of w) delete S.weights[x]; }
+  open.delete(k); retopic();
+  toast(k.split(' > ').pop() + ' deleted', () => { delete S.gone[k]; for (const [x, v] of mine) S.mine[x] = v; for (const [x, v] of had) S.gone[x] = v; retopic(); });
+}
+let parent = '';
+function askTopic(k, start = '') {
+  parent = k; $('topic-label').textContent = k ? 'Add a subtopic to ' + k.split(' > ').pop() : 'Add a topic'; $('topic-name').value = start; $('topic-error').textContent = '';
+  $('new-topic').showModal(); $('topic-name').focus();
+}
+$('topic-cancel').addEventListener('click', () => $('new-topic').close());
+$('topic-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  let name = $('topic-name').value.replace(/[>|]/g, ' ').replace(/\s+/g, ' ').trim(); if (!name) { $('topic-error').textContent = 'Type a name first.'; return; }
+  name = name[0].toUpperCase() + name.slice(1);
+  const up = parent ? parent.split(' > ') : [], same = (x) => plain(x) === plain(name), all = [...[...posts.values()].map((p) => p.path), ...Object.keys(S.mine).map((k) => k.split(' > '))];
+  const known = all.find((p) => p.length > up.length && up.every((x, i) => p[i] === x) && same(p[up.length])); if (known) name = known[up.length];
+  const k = [...up, name].join(' > '), was = S.gone[k]; delete S.gone[k];
+  if (!known) S.mine[k] = Date.now();
+  if (parent) up.forEach((_, i) => open.add(up.slice(0, i + 1).join(' > '))); $('find').value = '';
+  $('new-topic').close(); retopic(); const el_ = [...$('topic-list').querySelectorAll('.name')].find((x) => x.dataset.k === k); if (el_) { el_.scrollIntoView({ block: 'center' }); el_.focus({ preventScroll: true }); }
+  toast(!known ? name + ' added. Its first posts come with the next batch.' : was ? name + ' is back' : 'You already have ' + name);
+});
 $('find').addEventListener('input', drawTopics);
+$('open-search').append(icon('search'));
+$('open-search').addEventListener('click', () => { show('topics'); $('topics').scrollTop = 0; $('find').focus(); $('find').select(); });
 function showSync() {
   const n = S.notes.filter((x) => !x.done).length;
   $('sync-state').textContent = syncError || (lastSync ? 'Last synced ' + new Date(lastSync).toLocaleString('en-GB', { weekday: 'long', hour: '2-digit', minute: '2-digit' }) + '.' : 'Not synced yet.') + (n ? ` ${n} ${n === 1 ? 'note is' : 'notes are'} waiting for the next batch.` : '');
   if (!posts.size) $('feed-end').textContent = syncError || 'Loading your posts…';
 }
-$('add-topic').addEventListener('click', () => openNote(null, 'Add a topic: ' + $('find').value.trim()));
+$('add-topic').addEventListener('click', () => askTopic('', $('find').value.trim()));
 $('sync-now').addEventListener('click', async (e) => { const b = e.target; b.disabled = true; $('sync-state').textContent = 'Syncing…'; dirty = true; try { await sync(); freshTaste(); drawTopics(); resetFeed(); } catch { /* shown in the line above */ } b.disabled = false; });
 $('disconnect').addEventListener('click', async (e) => {
   const b = e.target; if (!b._sure) { b._sure = true; b.textContent = 'Tap again to disconnect'; setTimeout(() => { b._sure = false; b.textContent = 'Disconnect this phone'; }, 4000); return; }
@@ -493,7 +546,7 @@ function show(id, fromBack) {
   if (!fromBack && id !== 'setup') history[id === 'feed' ? 'replaceState' : history.state && history.state.tab !== 'feed' ? 'replaceState' : 'pushState']({ tab: id }, '');
 }
 addEventListener('popstate', (e) => { if (link) show((e.state && e.state.tab) || 'feed', true); });
-function resetFeed() { watch.disconnect(); $('cards').textContent = ''; shown = []; ended = false; $('feed').scrollTop = 0; fill(); }
+function resetFeed() { seenBefore = null; watch.disconnect(); $('cards').textContent = ''; shown = []; ended = false; $('feed').scrollTop = 0; fill(); }
 
 $('setup-form').addEventListener('submit', async (e) => {
   e.preventDefault(); const b = $('connect'), err = $('setup-error'); b.disabled = true; b.textContent = 'Connecting…'; err.textContent = '';
