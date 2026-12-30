@@ -110,6 +110,16 @@ const Rank = (() => {
     for (const list of groups.values()) split(list, 2);
     return out;
   }
+  /* News is weighed against the topics by the same rule (likes divided by posts shown, averaged over days), but its share
+     may also swing with how much is happening: each four fresh stories add the like share once more. Always between 4% and 25%. */
+  const NEWS = [0.04, 0.25];
+  function news(s, posts, today) {
+    const items = posts.map((p) => ({ p, day: s.seen[p.id] ?? (s.liked[p.id] ? today : null), liked: s.liked[p.id] ? 1 : 0 })), own = items.filter((x) => x.p.path[0] === 'News');
+    if (!own.length) return { like: 0, sub: new Map() };
+    const m = new Map(); for (const [k, v] of average(own, (p) => key(p.path, 2), today, 1)) m.set(k, v * scale(1.2 * (s.weights[k] || 0)));
+    return { like: average(items, (p) => p.path[0], today, 1.5).get('News'), sub: even(m) };
+  }
+  const newsShare = (s, like, fresh) => { const w = s.weights.News || 0; return !fresh || w <= -2.5 ? 0 : clamp(like * scale(w) * (1 + fresh / 4), w < 0 ? NEWS[0] / 2 : NEWS[0], w < 0 ? NEWS[1] / 2 : NEWS[1]); };
   function score(s, p, now) {
     let x = (p.path.length > 2 ? s.weights[key(p.path, 3)] || 0 : 0) + (p.news ? (s.weights.News || 0) * 0.45 : 0) - 0.55 * Math.abs((p.level || 2) - level(s, p)) + noise(p.id + s.slot) * 0.9;
     if (p.news) x += Math.max(0, 1.4 - days(p.news, now) * 0.25);
@@ -216,6 +226,6 @@ const Rank = (() => {
   const stepOf = (s, k) => { const i = k.includes(' > ') ? 2 : 1, w = s.weights[k] || 0; return STEPS.reduce((b, x) => (Math.abs(x[i] - w) < Math.abs(b[i] - w) ? x : b))[0]; };
   const setStep = (s, k, name) => { const v = STEPS.find((x) => x[0] === name)[k.includes(' > ') ? 2 : 1]; if (v) s.weights[k] = v; else delete s.weights[k]; };
 
-  return { key, blank, react, passed, use, next, shares, unlike, level, read, apply, STEPS, stepOf, setStep, noise };
+  return { key, blank, react, passed, use, next, shares, news, newsShare, draw, unlike, level, read, apply, STEPS, stepOf, setStep, noise };
 })();
 if (typeof module !== 'undefined') module.exports = Rank;

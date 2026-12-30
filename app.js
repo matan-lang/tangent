@@ -126,7 +126,7 @@ function sharesNow() {
   if (!taste) freshTaste();
   if (posts.size && !S.ema && Rank.unlike(S, learning())) { freshTaste(); changed(); }
   if (taste.ready !== posts.size) {
-    taste.sh = Rank.shares(taste, learning(), today()); taste.ready = posts.size;
+    taste.sh = Rank.shares(taste, learning(), today()); taste.news = Rank.news(taste, live(), today()); taste.ready = posts.size;
     S.shares = Object.fromEntries([...taste.sh.top, ...taste.sh.sub].map(([k, v]) => [k, Math.round(v * 1000) / 10])); // for the nightly batch
   }
   return taste.sh;
@@ -244,15 +244,26 @@ function drawPick() {
   box.replaceChildren(...['', ...[...pick].filter((t) => t.includes(' > ')), ...names].map((t) => el('button', { type: 'button', textContent: t.split(' > ').pop() || 'All', data: { t }, on: { click: () => { if (!t) { pick.clear(); box.scrollTo({ left: 0, behavior: 'smooth' }); } else if (!pick.delete(t)) pick.add(t); mark(); resetFeed(); } } })));
   mark(); box.scrollLeft = x;
 }
-/* News: what happened in Israel and the world. Recent stories the reader hasn't seen are dealt out through the feed,
-   biggest first; after a few days they leave it. They don't take part in the topic shares. */
+/* News: what happened in Israel and the world. Its share of the feed comes from likes, like every topic's, and grows on
+   heavy news days (see Rank.news). Stories are spaced out evenly, the biggest first, and leave the feed after a few days. */
+const onlyNews = () => [...pick].some((t) => t.split(' > ')[0] === 'News');
+const freshNews = () => live().filter((p) => p.path[0] === 'News' && !S.seen[p.id] && (Date.now() - Date.parse(p.news)) / 864e5 < 4);
+const newsShare = () => { sharesNow(); return Rank.newsShare(S, taste.news.like, freshNews().length); };
 function newsNext(done, form) {
-  const w = (k) => S.weights[k] || 0, had = new Set(done.map((p) => p.id)), days = (p) => (Date.now() - Date.parse(p.news)) / 864e5, only = [...pick].some((t) => t.split(' > ')[0] === 'News');
-  if ((pick.size && !only) || (!only && w('News') <= -2.5)) return null;
-  const l = live().filter((p) => p.path[0] === 'News' && (only || !S.seen[p.id]) && !had.has(p.id) && (!form || p.form === form) && days(p) < (only ? 15 : 4) && (only ? inPick(p) : w(Rank.key(p.path, 2)) > -2));
-  return l.sort((a, b) => !!S.seen[a.id] - !!S.seen[b.id] || b.news.localeCompare(a.news))[0] || null; // the sort keeps the writer's order within a day
+  const had = new Set(done.map((p) => p.id)), only = onlyNews(), ok = (p) => !had.has(p.id) && (!form || p.form === form);
+  if (only) { // chosen above the feed: the last two weeks, unread first
+    if (pick.size > 1 && done.length % 2) return null;
+    return live().filter((p) => p.path[0] === 'News' && ok(p) && inPick(p) && (Date.now() - Date.parse(p.news)) / 864e5 < 15).sort((a, b) => !!S.seen[a.id] - !!S.seen[b.id] || b.news.localeCompare(a.news))[0] || null;
+  }
+  const share = pick.size ? 0 : newsShare(); if (!share) return null;
+  // How long ago was the last story, counting what was read on earlier visits?
+  const past = [...Object.keys(S.seen).map((id) => posts.get(id)).filter((p) => p && !had.has(p.id)), ...done].filter((p) => !form || p.form === form);
+  let since = 0; for (let i = past.length - 1; i >= 0 && past[i].path[0] !== 'News'; i--) since++;
+  if (since < Math.round(1 / share) - 1) return null;
+  const l = freshNews().filter(ok).sort((a, b) => b.news.localeCompare(a.news)); if (!l.length) return null;
+  const where = Rank.draw([...new Set(l.map((p) => Rank.key(p.path, 2)))], (k) => taste.news.sub.get(k) || 0.1);
+  return l.find((p) => Rank.key(p.path, 2) === where) || l[0]; // the sort keeps the writer's order within a day
 }
-const newsGap = () => ([...pick].some((t) => t.split(' > ')[0] === 'News') ? (pick.size > 1 ? 2 : 1) : (S.weights.News || 0) <= -1 ? 8 : (S.weights.News || 0) >= 1 ? 2 : 3);
 function fill() {
   if (filling || $('feed').hidden) return; filling = true;
   if (drawnFor !== posts.size) drawPick();
@@ -260,7 +271,7 @@ function fill() {
   while (!ended && f.scrollHeight - f.scrollTop - f.clientHeight < f.clientHeight * 1.5) {
     // Three of every four are classics; the rest are news and other finds.
     const n = shown.length, set = classics(), form = (p) => (n % 6 === 4 ? p.form === 'reel' : p.form !== 'reel'), any = learning().filter(inPick), all = any.filter(form);
-    const p = (n % newsGap() === 0 && newsNext(shown)) || choose(all.filter((x) => isClassic(x, set) === (n % 4 !== 3)), shown) || choose(all, shown) || choose(any, shown);
+    const p = newsNext(shown) || choose(all.filter((x) => isClassic(x, set) === (n % 4 !== 3)), shown) || choose(all, shown) || choose(any, shown);
     if (!p && pick.size && !seenBefore) { // chosen topics go on with what was already read
       seenBefore = live().filter((x) => inPick(x) && S.seen[x.id] && !shown.includes(x)).sort((a, b) => S.seen[b.id] - S.seen[a.id]);
       if (seenBefore.length) $('cards').append(el('h2', { className: 'before', textContent: shown.length ? 'You’ve seen these before' : 'Nothing new here. You’ve seen these before' }));
@@ -386,7 +397,7 @@ function moreReels(first) {
   const at = current ? [...box.children].indexOf(current) : 0;
   while (reelShown.length < at + 3) {
     // Once every reel has been watched, start again with the oldest watched.
-    const p = (reelShown.length % 3 === 0 && newsNext(reelShown, 'reel')) || choose(pool, reelShown) || pool.filter((x) => !reelShown.slice(-Math.max(1, pool.length - 1)).includes(x)).sort((a, b) => (S.seen[a.id] || 0) - (S.seen[b.id] || 0) || Rank.noise(a.id) - Rank.noise(b.id))[0];
+    const p = newsNext(reelShown, 'reel') || choose(pool, reelShown) || pool.filter((x) => !reelShown.slice(-Math.max(1, pool.length - 1)).includes(x)).sort((a, b) => (S.seen[a.id] || 0) - (S.seen[b.id] || 0) || Rank.noise(a.id) - Rank.noise(b.id))[0];
     if (!p) break; add(p);
   }
   if (!pool.length && !box.children.length) box.append(el('section', { className: 'reel' }, el('p', { className: 'end', textContent: 'Reels arrive with the next batch.' })));
@@ -411,7 +422,7 @@ function drawTopics() {
   const box = $('topic-list'), sh = sharesNow(), find = plain($('find').value.trim()), pc = (v) => (v == null ? null : el('i', { textContent: v < 0.01 ? 'under 1%' : Math.round(v * 100) + '%' }));
   const often = (k) => { const v = Rank.stepOf(S, k), s = el('select', { 'aria-label': 'How often: ' + k.split(' > ').pop(), className: v === 'More often' ? 'up' : '' }, ...Rank.STEPS.slice().reverse().map(([n]) => el('option', { value: n, textContent: n, selected: n === v })));
     s.addEventListener('change', () => { Rank.setStep(S, k, s.value); changed(); freshTaste(); resetFeed(); drawTopics(); }); return s; };
-  const share = (o) => pc(sh.top.get(o.key) ?? sh.sub.get(o.key)), out = [];
+  const ns = newsShare(), share = (o) => pc(o.key === 'News' ? ns || null : sh.top.has(o.key) ? sh.top.get(o.key) * (1 - ns) : sh.sub.get(o.key) ?? taste.news.sub.get(o.key)), out = [];
   const row = (o, d, flat) => {
     const kids = flat ? [] : byName(o.kids), up = o.key.split(' > ').slice(0, -1).join(' · ');
     const again = () => { drawTopics(); [...box.querySelectorAll('.name')].find((x) => x.dataset.k === o.key)?.focus({ preventScroll: true }); };
