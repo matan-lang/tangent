@@ -9,7 +9,7 @@ const Rank = (() => {
   const SHARE = [0.3, 0.8, 1];
   const RARE = -1.1; // below this a post only gets an occasional slot
 
-  const blank = () => ({ v: 1, updated: 0, weights: {}, levels: {}, seen: {}, liked: {}, saved: {}, lv: {}, less: {}, skips: {}, events: [], notes: [], tuned: {}, slot: 0 });
+  const blank = () => ({ v: 1, updated: 0, weights: {}, levels: {}, seen: {}, liked: {}, saved: {}, lv: {}, less: {}, skips: {}, events: [], notes: [], tuned: {}, usage: {}, slot: 0 });
 
   function nudge(s, k, d) {
     const depth = k.split(' > ').length - 1, [a, b] = LIM[Math.min(depth, 2)];
@@ -64,6 +64,13 @@ const Rank = (() => {
     if (ms > 1200) return;
     s.skips[sub] = (s.skips[sub] || 0) + 1;
     if (s.skips[sub] >= 3) { nudge(s, sub, -0.3); s.skips[sub] = 0; }
+  }
+
+  // How much is watched each day, so batches can be sized to match: {day: {p: posts, r: reels, m: minutes}}.
+  function use(s, what, n = 1, now = new Date()) {
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const d = ((s.usage ||= {})[day] ||= { p: 0, r: 0, m: 0 }); d[what] = +(d[what] + n).toFixed(1);
+    const all = Object.keys(s.usage).sort(); for (const k of all.slice(0, Math.max(0, all.length - 30))) delete s.usage[k];
   }
 
   const stale = (p, now) => p.news && days(p.news, now) > 21;
@@ -154,6 +161,6 @@ const Rank = (() => {
   const stepOf = (s, k) => { const i = k.includes(' > ') ? 2 : 1, w = s.weights[k] || 0; return STEPS.reduce((b, x) => (Math.abs(x[i] - w) < Math.abs(b[i] - w) ? x : b))[0]; };
   const setStep = (s, k, name) => { const v = STEPS.find((x) => x[0] === name)[k.includes(' > ') ? 2 : 1]; if (v) s.weights[k] = v; else delete s.weights[k]; };
 
-  return { key, blank, react, passed, next, weight, level, read, apply, STEPS, stepOf, setStep, noise };
+  return { key, blank, react, passed, use, next, weight, level, read, apply, STEPS, stepOf, setStep, noise };
 })();
 if (typeof module !== 'undefined') module.exports = Rank;

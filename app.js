@@ -168,7 +168,7 @@ const watch = new IntersectionObserver((list) => {
     if (e.isIntersecting && !c._from) c._from = performance.now();
     else if (!e.isIntersecting && c._from) {
       const ms = performance.now() - c._from; c._from = 0;
-      if (!S.seen[p.id]) { S.seen[p.id] = Math.floor(Date.now() / 864e5); if (e.boundingClientRect.top < 0) Rank.passed(S, p, ms); changed(); }
+      if (!S.seen[p.id]) { Rank.use(S, 'p'); S.seen[p.id] = Math.floor(Date.now() / 864e5); if (e.boundingClientRect.top < 0) Rank.passed(S, p, ms); changed(); }
     }
   }
 }, { root: $('feed'), rootMargin: '-35% 0px -35% 0px' });
@@ -240,7 +240,7 @@ function start(r) {
   if (current === r) return; stop(current); if (current) { drop(current); } current = r; if (!r) return;
   r.classList.remove('paused'); r._from = performance.now(); scene(r, 0); moreReels();
 }
-function drop(r) { for (const x of new Set(r.made)) x && x.remove(); r.made = []; const p = r.p; if (!S.seen[p.id]) { S.seen[p.id] = Math.floor(Date.now() / 864e5); Rank.passed(S, p, performance.now() - r._from); changed(); } }
+function drop(r) { for (const x of new Set(r.made)) x && x.remove(); r.made = []; const p = r.p; Rank.use(S, 'r'); if (!S.seen[p.id]) { S.seen[p.id] = Math.floor(Date.now() / 864e5); Rank.passed(S, p, performance.now() - r._from); } changed(); }
 function toggle(r) { if (r !== current) return; if (r.classList.toggle('paused')) { stop(r); const w = r.bar.getBoundingClientRect().width; r.bar.style.transition = 'none'; r.bar.style.width = w + 'px'; } else scene(r, r.at); }
 const reelWatch = new IntersectionObserver((list) => { for (const e of list) if (e.isIntersecting && !$('reels').hidden) start(e.target); }, { root: $('reel-list'), threshold: 0.7 });
 function moreReels(first) {
@@ -357,6 +357,10 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { stop(current); if (current) current.classList.add('paused'); if (dirty) push(); }
   else if (link && Date.now() - lastSync > 30 * 60e3) { const n = posts.size; sync().then(() => { if (posts.size !== n) { ended = false; fill(); } }).catch(() => {}); }
 });
+// Time counts only while the app is open and being used.
+let touched = Date.now();
+for (const n of ['pointerdown', 'scroll', 'keydown']) addEventListener(n, () => { touched = Date.now(); }, { capture: true, passive: true });
+setInterval(() => { if (link && !document.hidden && Date.now() - touched < 90000) { Rank.use(S, 'm', 0.5); store.set('state', S); } }, 30000);
 addEventListener('online', () => { if (dirty) push(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
