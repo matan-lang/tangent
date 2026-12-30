@@ -405,7 +405,8 @@ function drawTopics() {
   else {
     const hit = [], walk = (m) => { for (const o of m.values()) { if (plain(o.name).includes(find)) hit.push(o); walk(o.kids); } }; walk(tree());
     hit.sort((a, b) => plain(b.name).startsWith(find) - plain(a.name).startsWith(find) || a.key.split(' > ').length - b.key.split(' > ').length || a.name.localeCompare(b.name)).slice(0, 25).forEach((o) => row(o, 0, true));
-    const found = [...posts.values()].filter((p) => plain(p.title).includes(find) || p.path.some((x) => plain(x).includes(find)) || (find.length > 3 && plain(p.body || p.scenes.map((x) => x.text).join(' ')).includes(find)));
+    const near = (p) => (plain(p.title).includes(find) ? 3 : p.path.some((x) => plain(x).includes(find)) ? 2 : find.length > 3 && (' ' + plain(p.body || p.scenes.map((x) => x.text).join(' '))).includes(' ' + find) ? 1 : 0);
+    const found = [...posts.values()].map((p) => [near(p), p]).filter((x) => x[0]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
     if (found.length) out.push(el('h2', { className: 'found', textContent: found.length === 1 ? '1 post or reel' : found.length + ' posts and reels' }), ...found.slice(0, 40).map((p) => el('button', { type: 'button', className: 'hit', on: { click: () => openDetail(p) } }, p.form === 'reel' ? icon('play') : null, el('span', {}, p.title, el('small', { textContent: naming(p) })))));
     if (!out.length) out.push(el('p', { className: 'end', textContent: `Nothing on “${$('find').value.trim()}” yet. Add it as a topic below.` }));
   }
