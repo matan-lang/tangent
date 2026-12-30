@@ -213,7 +213,7 @@ function layer(r, i) {
   // A clip or photo that carries over to the next line keeps playing instead of restarting.
   for (let j = i; j > 0 && r.p.scenes[j - 1].src === s.src; j--) if (r.made[j - 1]) return (r.made[i] = r.made[j - 1]);
   if (r.made[i]) return r.made[i];
-  const l = el('div', { className: 'layer' + (s.fit === 'contain' ? ' contain' : '') });
+  const l = el('div', { className: 'layer' + (s.fit === 'contain' ? ' contain' : s.fit === 'top' ? ' top' : '') });
   if (s.type === 'video') { const v = el('video', { muted: true, loop: true, playsInline: true, preload: 'auto', src: s.src }); if (s.pos) v.style.objectPosition = s.pos; if (s.from) v.addEventListener('loadedmetadata', () => { v.currentTime = s.from; }, { once: true }); if (s.to) v.addEventListener('timeupdate', () => { if (v.currentTime > s.to) v.currentTime = s.from || 0; }); if (r.p.poster) v.poster = r.p.poster; l.append(v); }
   else { const im = picture(s); if (s.type === 'image' && s.fit !== 'contain') im.classList.add('move'); l.append(im); }
   r.layers.append(l); return (r.made[i] = l);
