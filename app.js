@@ -115,13 +115,23 @@ function toast(text, undo) {
 const ACTS = [['like', 'Like', 'Like, show more like this'], ['know', 'Deeper', 'Explain this deeper'], ['hard', 'Too hard', 'Too hard, keep it simpler later'], ['note', 'Write', 'Write what should change'], ['save', 'Save', 'Save']];
 const deeperOf = (p) => [...posts.values()].find((x) => x.follows === p.id && (x.level || 2) >= (p.level || 2));
 const isOn = (a, p) => (a === 'like' ? !!S.liked[p.id] : a === 'save' ? !!S.saved[p.id] : a === 'know' ? S.lv[p.id] === 1 : a === 'hard' ? S.lv[p.id] === -1 : a === 'less' ? !!S.less[p.id] : false);
+// The feed is ordered by your taste as it was when you opened the app, so a like never reshuffles
+// what you are looking at. Coming back to the app, a note, or the Topics page brings it up to date.
+let taste = null;
+const TASTE = ['weights', 'levels', 'liked', 'lv', 'less'];
+function freshTaste() { taste = JSON.parse(JSON.stringify(Object.fromEntries(TASTE.map((k) => [k, S[k]])))); }
+function choose(pool, recent) { if (!taste) freshTaste(); const v = { ...S, ...taste }, p = Rank.next(v, pool, recent); S.slot = v.slot; return p; }
+// "Not interested" is the one tap that counts straight away, and only for its own subject.
+function shift(before) { if (!taste) return; const was = JSON.parse(before).weights; for (const k of new Set([...Object.keys(was), ...Object.keys(S.weights)])) { const d = (S.weights[k] || 0) - (was[k] || 0); if (d) taste.weights[k] = (taste.weights[k] || 0) + d; } }
 function act(a, p) {
   if (a === 'note') return openNote(p);
   // The deeper part may already be here: open it instead of asking again.
   if (a === 'know') { const next = deeperOf(p); if (next) { if (S.lv[p.id] !== 1) { Rank.react(S, 'know', p); changed(); paint(p); } return openDetail(next); } }
   const before = JSON.stringify(S), say = Rank.react(S, a, p);
-  changed(); paint(p); queueStale();
-  if (say) toast(say, () => { const at = S.seen; S = JSON.parse(before); Object.assign(S.seen, at); changed(); paint(p); queueStale(); });
+  const less = () => { if (a === 'less') queueStale(); };
+  if (a === 'less') shift(before);
+  changed(); paint(p); less();
+  if (say) toast(say, () => { const at = S.seen, now = JSON.stringify(S); S = JSON.parse(before); Object.assign(S.seen, at); if (a === 'less') shift(now); changed(); paint(p); less(); });
 }
 function paint(p) {
   for (const box of document.querySelectorAll(`[data-post="${CSS.escape(p.id)}"]`)) for (const b of box.querySelectorAll('[data-a]')) {
@@ -199,11 +209,12 @@ const pick = new Set();
 let drawnFor = -1;
 const inPick = (p) => !pick.size || pick.has(p.path[0]) || (!!p.news && pick.has('News'));
 function drawPick() {
+  if (!taste) freshTaste();
   drawnFor = posts.size;
   const n = new Map(); for (const p of posts.values()) { n.set(p.path[0], (n.get(p.path[0]) || 0) + 1); if (p.news) n.set('News', (n.get('News') || 0) + 1); }
   for (const t of pick) if (!n.has(t)) pick.delete(t);
   // Topics you like most come first, then the ones with most to read.
-  const names = [...n.keys()].sort((a, b) => (S.weights[b] || 0) - (S.weights[a] || 0) || n.get(b) - n.get(a) || a.localeCompare(b)), box = $('pick'), x = box.scrollLeft;
+  const names = [...n.keys()].sort((a, b) => (taste.weights[b] || 0) - (taste.weights[a] || 0) || n.get(b) - n.get(a) || a.localeCompare(b)), box = $('pick'), x = box.scrollLeft;
   const mark = () => { for (const b of box.children) b.setAttribute('aria-pressed', b.dataset.t ? pick.has(b.dataset.t) : !pick.size); };
   box.hidden = !n.size;
   box.replaceChildren(...['', ...names].map((t) => el('button', { type: 'button', textContent: t || 'All', data: { t }, on: { click: () => { if (!t) { pick.clear(); box.scrollTo({ left: 0, behavior: 'smooth' }); } else if (!pick.delete(t)) pick.add(t); mark(); resetFeed(); } } })));
@@ -216,7 +227,7 @@ function fill() {
   while (!ended && f.scrollHeight - f.scrollTop - f.clientHeight < f.clientHeight * 1.5) {
     // Three of every four are classics; the rest are news and other finds.
     const n = shown.length, set = classics(), form = (p) => (n % 6 === 4 ? p.form === 'reel' : p.form !== 'reel'), any = [...posts.values()].filter(inPick), all = any.filter(form);
-    const p = Rank.next(S, all.filter((x) => isClassic(x, set) === (n % 4 !== 3)), shown) || Rank.next(S, all, shown) || Rank.next(S, any, shown);
+    const p = choose(all.filter((x) => isClassic(x, set) === (n % 4 !== 3)), shown) || choose(all, shown) || choose(any, shown);
     if (!p) { ended = true; break; }
     shown.push(p); const c = card(p); $('cards').append(c); paint(p); watch.observe(c);
   }
@@ -336,7 +347,7 @@ function moreReels(first) {
   const at = current ? [...box.children].indexOf(current) : 0;
   while (reelShown.length < at + 3) {
     // Once every reel has been watched, start again with the oldest watched.
-    const p = Rank.next(S, pool, reelShown) || pool.filter((x) => !reelShown.slice(-Math.max(1, pool.length - 1)).includes(x)).sort((a, b) => (S.seen[a.id] || 0) - (S.seen[b.id] || 0) || Rank.noise(a.id) - Rank.noise(b.id))[0];
+    const p = choose(pool, reelShown) || pool.filter((x) => !reelShown.slice(-Math.max(1, pool.length - 1)).includes(x)).sort((a, b) => (S.seen[a.id] || 0) - (S.seen[b.id] || 0) || Rank.noise(a.id) - Rank.noise(b.id))[0];
     if (!p) break; add(p);
   }
   if (!pool.length && !box.children.length) box.append(el('section', { className: 'reel' }, el('p', { className: 'end', textContent: 'Reels arrive with the next batch.' })));
@@ -358,7 +369,7 @@ function labels() {
 function drawTopics() {
   const box = $('topic-list'); box.textContent = '';
   const pick = (k) => { const v = Rank.stepOf(S, k), s = el('select', { 'aria-label': 'How often: ' + k.split(' > ').pop(), className: v === 'More often' ? 'up' : '' }, ...Rank.STEPS.slice().reverse().map(([n]) => el('option', { value: n, textContent: n, selected: n === v })));
-    s.addEventListener('change', () => { Rank.setStep(S, k, s.value); s.className = s.value === 'More often' ? 'up' : ''; changed(); resetFeed(); }); return s; };
+    s.addEventListener('change', () => { Rank.setStep(S, k, s.value); s.className = s.value === 'More often' ? 'up' : ''; changed(); freshTaste(); resetFeed(); }); return s; };
   for (const [top, subs] of labels()) {
     const list = [...subs].sort(), rows = list.map((k) => { const r = el('div', { className: 'row sub' }, el('span', { className: 'name', textContent: k.split(' > ')[1] }), pick(k)); r.hidden = !open.has(top); return r; });
     const b = el('button', { type: 'button', className: 'name', 'aria-expanded': open.has(top), on: { click: () => { open.has(top) ? open.delete(top) : open.add(top); rows.forEach((r) => { r.hidden = !open.has(top); }); b.setAttribute('aria-expanded', open.has(top)); } } }, top, list.length ? icon('go') : null);
@@ -371,7 +382,7 @@ function showSync() {
   if (!posts.size) $('feed-end').textContent = syncError || 'Loading your posts…';
 }
 $('add-topic').addEventListener('click', () => openNote(null, 'Add a topic: '));
-$('sync-now').addEventListener('click', async (e) => { const b = e.target; b.disabled = true; $('sync-state').textContent = 'Syncing…'; dirty = true; try { await sync(); drawTopics(); resetFeed(); } catch { /* shown in the line above */ } b.disabled = false; });
+$('sync-now').addEventListener('click', async (e) => { const b = e.target; b.disabled = true; $('sync-state').textContent = 'Syncing…'; dirty = true; try { await sync(); freshTaste(); drawTopics(); resetFeed(); } catch { /* shown in the line above */ } b.disabled = false; });
 $('disconnect').addEventListener('click', async (e) => {
   const b = e.target; if (!b._sure) { b._sure = true; b.textContent = 'Tap again to disconnect'; setTimeout(() => { b._sure = false; b.textContent = 'Disconnect this phone'; }, 4000); return; }
   await push(); if (dirty) { toast('Reactions not synced yet. Try again when you are online.'); return; }
@@ -426,8 +437,8 @@ $('note').addEventListener('close', () => {
   if (guess) Rank.apply(S, guess);
   S.notes.push({ id: 'n' + Date.now().toString(36), at: new Date().toISOString(), text, post: notePost ? notePost.id : null, guess });
   if (S.notes.length > 80) S.notes = S.notes.filter((n) => !n.done).slice(-80);
-  changed(); queueStale(); showSync();
-  toast(guess ? guess.say : 'Saved for your next posts', () => { S = JSON.parse(before); changed(); queueStale(); showSync(); });
+  changed(); freshTaste(); queueStale(); showSync();
+  toast(guess ? guess.say : 'Saved for your next posts', () => { S = JSON.parse(before); changed(); freshTaste(); queueStale(); showSync(); });
   if (!$('topics').hidden) drawTopics();
 });
 
@@ -455,7 +466,7 @@ $('setup-form').addEventListener('submit', async (e) => {
     const info = await (await api('repos/' + l.repo, {}, l)).json();
     if (!info.private) throw new Error('public');
     await readJSON('feed.json', l);
-    link = l; store.set('link', l); $('key').value = ''; show('feed'); await sync(); resetFeed();
+    link = l; store.set('link', l); $('key').value = ''; show('feed'); await sync(); freshTaste(); resetFeed();
   } catch (x) {
     err.textContent = link ? syncError : x.message === 'public' ? 'That repository is public. Make it private first, so nobody else can read your posts and reactions.' : x.status === 401 ? 'GitHub did not accept that key. Check that you copied all of it.' : x.status === 403 || x.status === 404 ? 'The key works, but it cannot open that repository. Check the repository name and the key’s access.' : x.status ? 'GitHub had a problem. Try again in a minute.' : 'No connection. Check your internet and try again.';
   }
@@ -464,7 +475,8 @@ $('setup-form').addEventListener('submit', async (e) => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { stop(current); if (current) current.classList.add('paused'); if (dirty) push(); }
-  else if (link && Date.now() - lastSync > 30 * 60e3) { const n = posts.size; sync().then(() => { if (posts.size !== n) { ended = false; fill(); } }).catch(() => {}); }
+  else if (link) freshTaste(), queueStale();
+  if (!document.hidden && link && Date.now() - lastSync > 30 * 60e3) { const n = posts.size; sync().then(() => { if (posts.size !== n) { ended = false; fill(); } }).catch(() => {}); }
 });
 // Time counts only while the app is open and being used.
 let touched = Date.now();
@@ -479,6 +491,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
   history.replaceState({ tab: 'feed' }, ''); $('feed-end').textContent = 'Loading your posts…';
   await loadPosts().catch(() => {}); show('feed', true);
   const n = posts.size; try { await sync(); } catch { /* shown on the page */ }
+  freshTaste();
   if (posts.size !== n) { if (n) { ended = false; fill(); } else resetFeed(); } else fill();
 })();
 }
