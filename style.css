@@ -127,3 +127,5 @@ dialog::backdrop{background:rgba(15,17,18,.45)}
 #detail-body{max-width:560px;margin:auto}
 .back{width:56px;height:52px;display:grid;place-items:center}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+#topic-list .name i{font-style:normal;font-weight:400;color:var(--dim);margin-inline-start:8px;font-variant-numeric:tabular-nums}

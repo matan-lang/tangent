@@ -6,17 +6,15 @@ const Rank = (() => {
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   // Limits per depth: topic, subtopic, single subject.
   const LIM = [[-4, 3], [-2.5, 2], [-2, 1.5]];
-  const SHARE = [0.3, 0.8, 1];
   const RARE = -1.1; // below this a post only gets an occasional slot
 
-  const blank = () => ({ v: 1, updated: 0, weights: {}, levels: {}, seen: {}, liked: {}, saved: {}, lv: {}, less: {}, skips: {}, events: [], notes: [], tuned: {}, usage: {}, slot: 0 });
+  const blank = () => ({ v: 1, updated: 0, weights: {}, levels: {}, seen: {}, liked: {}, saved: {}, lv: {}, less: {}, skips: {}, events: [], notes: [], tuned: {}, usage: {}, slot: 0, shares: {} });
 
   function nudge(s, k, d) {
     const depth = k.split(' > ').length - 1, [a, b] = LIM[Math.min(depth, 2)];
     s.weights[k] = +clamp((s.weights[k] || 0) + d, a, b).toFixed(2);
     if (!s.weights[k]) delete s.weights[k];
   }
-  const weight = (s, p) => [1, 2, 3].reduce((t, n) => t + (p.path.length >= n ? (s.weights[key(p.path, n)] || 0) * SHARE[n - 1] : 0), p.news ? (s.weights.News || 0) * 0.45 : 0);
   const level = (s, p) => clamp(2 + (s.levels[key(p.path, 1)] || 0) + (p.path.length > 1 ? s.levels[key(p.path, 2)] || 0 : 0), 1, 5);
   const days = (iso, now) => (now - Date.parse(iso)) / 864e5;
   const noise = (str) => { let h = 2166136261; for (const c of str) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return ((h >>> 0) % 1000) / 1000; };
@@ -27,9 +25,8 @@ const Rank = (() => {
   function react(s, act, p, now = Date.now()) {
     const sub = key(p.path, Math.min(2, p.path.length)), top = key(p.path, 1), leaf = key(p.path, 3), name = (k) => k.split(' > ').pop().toLowerCase();
     if (act === 'like') {
-      const on = !s.liked[p.id], d = on ? 1 : -1;
-      nudge(s, top, 0.3 * d); if (sub !== top) nudge(s, sub, 0.6 * d); if (p.path.length > 2) nudge(s, leaf, 0.3 * d);
-      if (on) { s.liked[p.id] = now; delete s.skips[sub]; log(s, 'like', p.id, now); } else delete s.liked[p.id];
+      // Likes set the shares below; they never touch the settings on the Topics page.
+      if (!s.liked[p.id]) { s.liked[p.id] = now; delete s.skips[sub]; log(s, 'like', p.id, now); } else delete s.liked[p.id];
       return '';
     }
     if (act === 'save') {
@@ -74,36 +71,81 @@ const Rank = (() => {
   }
 
   const stale = (p, now) => p.news && days(p.news, now) > 21;
+
+  /* How much of the feed each topic gets.
+     1. Per day: likes divided by posts shown, so a topic isn't rewarded just for being shown more.
+     2. That day's rates are turned into shares that add up to 1.
+     3. Days are averaged with a half-life of a week. A day with few likes counts for less.
+     4. The result is turned into shares again, with a minimum for every topic.
+     Subtopics work the same way inside their topic. Settings and "Not interested" then scale the result, and may go below the minimum. */
+  const HALF = 7, LEAST = 0.01, DISCOVER = 5; // every fifth post is a discovery
+  const scale = (w) => (w > 0 ? 1 + 0.75 * w : w <= -2.5 ? 0.04 : Math.exp(1.0 * w));
+  function average(items, name, today, start) {
+    const names = new Set(items.map((x) => name(x.p))), byDay = new Map(), sum = new Map([...names].map((n) => [n, start / names.size]));
+    for (const x of items) if (x.day != null) { const d = byDay.get(x.day) || byDay.set(x.day, new Map()).get(x.day), n = name(x.p), c = d.get(n) || d.set(n, [0, 0]).get(n); c[0] += x.liked; c[1]++; }
+    let all = start;
+    for (const [day, d] of byDay) {
+      const likes = [...d.values()].reduce((t, c) => t + c[0], 0); if (!likes) continue;
+      const rates = [...d].map(([n, c]) => [n, c[0] / (c[1] + 1)]), total = rates.reduce((t, x) => t + x[1], 0);
+      const w = 0.5 ** (Math.max(0, today - day) / HALF) * (likes / (likes + 2)); all += w;
+      for (const [n, v] of rates) sum.set(n, sum.get(n) + (w * v) / total);
+    }
+    return new Map([...sum].map(([n, v]) => [n, v / all]));
+  }
+  const even = (m) => { const t = [...m.values()].reduce((a, b) => a + b, 0) || 1; return new Map([...m].map(([k, v]) => [k, v / t])); };
+  function shares(s, posts, today) {
+    const items = posts.map((p) => ({ p, day: s.seen[p.id] ?? (s.liked[p.id] ? today : null), liked: s.liked[p.id] ? 1 : 0 })), groups = new Map();
+    for (const x of items) (groups.get(x.p.path[0]) || groups.set(x.p.path[0], []).get(x.p.path[0])).push(x);
+    const least = Math.min(LEAST, 0.4 / (groups.size || 1)), out = { top: new Map(), sub: new Map() };
+    for (const [t, v] of average(items, (p) => p.path[0], today, 1.5)) out.top.set(t, (least + (1 - least * groups.size) * v) * scale(s.weights[t] || 0));
+    out.top = even(out.top);
+    for (const [t, list] of groups) {
+      const a = average(list, (p) => key(p.path, 2), today, 1), m = new Map();
+      for (const [k, v] of a) m.set(k, (0.25 / a.size + 0.75 * v) * scale(k === t ? 0 : 1.2 * (s.weights[k] || 0)));
+      for (const [k, v] of even(m)) out.sub.set(k, v);
+    }
+    return out;
+  }
   function score(s, p, now) {
-    let x = weight(s, p) - 0.55 * Math.abs((p.level || 2) - level(s, p)) + noise(p.id + s.slot) * 0.9;
+    let x = (p.path.length > 2 ? s.weights[key(p.path, 3)] || 0 : 0) + (p.news ? (s.weights.News || 0) * 0.45 : 0) - 0.55 * Math.abs((p.level || 2) - level(s, p)) + noise(p.id + s.slot) * 0.9;
     if (p.news) x += Math.max(0, 1.4 - days(p.news, now) * 0.25);
-    if (p.follows && s.lv[p.follows]) x += 4; // asked for, so it comes first
-    else if (p.follows && s.liked[p.follows]) x += 1.6;
-    if (p.note) x += 2.5; // written because of a note
+    if (p.follows && s.liked[p.follows]) x += 1.6;
     x += Math.max(0, 0.6 - days(p.made || '2026-01-01', now) * 0.1);
     return x;
   }
-  // recent = posts already placed, newest last.
-  function next(s, pool, recent, now = Date.now()) {
-    const placed = new Set(recent.map((p) => p.id));
-    const open = pool.filter((p) => !s.seen[p.id] && !placed.has(p.id) && !stale(p, now));
+  function draw(list, weigh) {
+    const w = list.map(weigh), t = w.reduce((a, b) => a + b, 0); if (!(t > 0)) return null;
+    let x = Math.random() * t; for (let i = 0; i < list.length; i++) if ((x -= w[i]) <= 0) return list[i]; return list[list.length - 1];
+  }
+  // recent = posts already placed, newest last. sh = shares(). past = topics of the last posts seen.
+  function next(s, pool, recent, sh, past = [], now = Date.now()) {
+    const placed = new Set(recent.map((p) => p.id)), rare = (p) => p.path.length > 2 && (s.weights[key(p.path, 3)] || 0) <= RARE;
+    let open = pool.filter((p) => !s.seen[p.id] && !placed.has(p.id) && !stale(p, now));
     if (!open.length) return null;
     s.slot++;
-    const rare = open.filter((p) => weight(s, p) <= RARE), usual = open.filter((p) => weight(s, p) > RARE);
-    if (rare.length && (s.slot % 25 === 0)) return rare[Math.floor(noise('r' + s.slot) * rare.length)];
-    const list = usual.length ? usual : rare;
-    const last = recent.slice(-7).reverse();
-    let best = null, top = -1e9;
-    for (const p of list) {
-      let x = score(s, p, now);
-      last.forEach((q, i) => {
-        if (q.path[0] === p.path[0]) x -= i < 2 ? 1.6 : 0.6;
-        if (key(q.path, 2) === key(p.path, 2)) x -= 1.4;
-        if (p.news && q.news && i < 3) x -= 0.9;
-      });
-      if (x > top) { top = x; best = p; }
+    if (s.slot % 25 && open.some((p) => !rare(p))) open = open.filter((p) => !rare(p));
+    const last = recent.slice(-7), near = new Set(last.slice(-2).map((p) => p.path[0])), best = (l) => l.map((p) => [score(s, p, now), p]).sort((a, b) => b[0] - a[0])[0][1];
+    // Things that were asked for come first: deeper parts, then posts written for a note.
+    const asked = open.filter((p) => (p.follows && s.lv[p.follows]) || p.note).filter((p) => !last.length || last[last.length - 1].path[0] !== p.path[0]);
+    if (asked.length) return best(asked);
+    const tops = [...new Set(open.map((p) => p.path[0]))]; let t = null;
+    if (s.slot % DISCOVER === 0 && tops.length > 3) { // the topics seen least lately, unless they were turned down
+      const n = {}; for (const x of [...past, ...recent.map((p) => p.path[0])].slice(-60)) n[x] = (n[x] || 0) + 1;
+      const few = tops.filter((x) => (s.weights[x] || 0) > -1 && !near.has(x)).sort((a, b) => (n[a] || 0) - (n[b] || 0) || Math.random() - 0.5).slice(0, 6);
+      t = draw(few, () => 1);
     }
-    return best;
+    // Never a topic from the last two posts, so no topic can pass a third of the feed.
+    t = t || draw(tops, (x) => (near.has(x) ? 0 : sh.top.get(x) || LEAST)) || draw(tops, (x) => (last.length && last[last.length - 1].path[0] === x ? 0 : sh.top.get(x) || LEAST)) || draw(tops, () => 1);
+    const mine = open.filter((p) => p.path[0] === t), subs = [...new Set(mine.map((p) => key(p.path, 2)))];
+    const k = draw(subs, (x) => (sh.sub.get(x) || 0.05) * 0.2 ** last.filter((q) => key(q.path, 2) === x).length) || subs[0];
+    return best(mine.filter((p) => key(p.path, 2) === k));
+  }
+  // Older versions stored each like in the settings. This takes them out again, once.
+  function unlike(s, posts) {
+    if (s.ema) return false; s.ema = 1; const add = {};
+    for (const p of posts) if (s.liked[p.id]) p.path.forEach((_, i) => { const k = key(p.path, i + 1); add[k] = (add[k] || 0) + [0.3, 0.6, 0.3][i]; });
+    for (const k in add) if (s.weights[k] > 0) { s.weights[k] = +Math.max(0, s.weights[k] - add[k]).toFixed(2); if (!s.weights[k]) delete s.weights[k]; }
+    return true;
   }
 
   // Words people use for topics, beyond the labels themselves.
@@ -162,6 +204,6 @@ const Rank = (() => {
   const stepOf = (s, k) => { const i = k.includes(' > ') ? 2 : 1, w = s.weights[k] || 0; return STEPS.reduce((b, x) => (Math.abs(x[i] - w) < Math.abs(b[i] - w) ? x : b))[0]; };
   const setStep = (s, k, name) => { const v = STEPS.find((x) => x[0] === name)[k.includes(' > ') ? 2 : 1]; if (v) s.weights[k] = v; else delete s.weights[k]; };
 
-  return { key, blank, react, passed, use, next, weight, level, read, apply, STEPS, stepOf, setStep, noise };
+  return { key, blank, react, passed, use, next, shares, unlike, level, read, apply, STEPS, stepOf, setStep, noise };
 })();
 if (typeof module !== 'undefined') module.exports = Rank;

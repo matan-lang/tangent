@@ -118,11 +118,24 @@ const isOn = (a, p) => (a === 'like' ? !!S.liked[p.id] : a === 'save' ? !!S.save
 // The feed is ordered by your taste as it was when you opened the app, so a like never reshuffles
 // what you are looking at. Coming back to the app, a note, or the Topics page brings it up to date.
 let taste = null;
-const TASTE = ['weights', 'levels', 'liked', 'lv', 'less'];
-function freshTaste() { taste = JSON.parse(JSON.stringify(Object.fromEntries(TASTE.map((k) => [k, S[k]])))); }
-function choose(pool, recent) { if (!taste) freshTaste(); const v = { ...S, ...taste }, p = Rank.next(v, pool, recent); S.slot = v.slot; return p; }
+const TASTE = ['weights', 'levels', 'liked', 'lv', 'less', 'seen'];
+function freshTaste() { taste = JSON.parse(JSON.stringify(Object.fromEntries(TASTE.map((k) => [k, S[k]])))); taste.ready = -1; }
+// The share of the feed each topic gets, worked out once per visit.
+function sharesNow() {
+  if (!taste) freshTaste();
+  if (posts.size && !S.ema && Rank.unlike(S, [...posts.values()])) { freshTaste(); changed(); }
+  if (taste.ready !== posts.size) {
+    taste.sh = Rank.shares(taste, [...posts.values()], today()); taste.ready = posts.size;
+    S.shares = Object.fromEntries([...taste.sh.top, ...taste.sh.sub].map(([k, v]) => [k, Math.round(v * 1000) / 10])); // for the nightly batch
+  }
+  return taste.sh;
+}
+function choose(pool, recent) {
+  const sh = sharesNow(), v = { ...S, ...taste, seen: S.seen }, past = Object.keys(S.seen).slice(-60).map((id) => posts.get(id)).filter(Boolean).map((p) => p.path[0]);
+  const p = Rank.next(v, pool, recent, sh, past); S.slot = v.slot; return p;
+}
 // "Not interested" is the one tap that counts straight away, and only for its own subject.
-function shift(before) { if (!taste) return; const was = JSON.parse(before).weights; for (const k of new Set([...Object.keys(was), ...Object.keys(S.weights)])) { const d = (S.weights[k] || 0) - (was[k] || 0); if (d) taste.weights[k] = (taste.weights[k] || 0) + d; } }
+function shift(before) { if (!taste) return; const was = JSON.parse(before).weights; for (const k of new Set([...Object.keys(was), ...Object.keys(S.weights)])) { const d = (S.weights[k] || 0) - (was[k] || 0); if (d) taste.weights[k] = (taste.weights[k] || 0) + d; } taste.ready = -1; }
 function act(a, p) {
   if (a === 'note') return openNote(p);
   // The deeper part may already be here: open it instead of asking again.
@@ -209,12 +222,12 @@ const pick = new Set();
 let drawnFor = -1;
 const inPick = (p) => !pick.size || pick.has(p.path[0]) || (!!p.news && pick.has('News'));
 function drawPick() {
-  if (!taste) freshTaste();
+  const sh = new Map(sharesNow().top); if (!sh.has('News')) sh.set('News', 0.03);
   drawnFor = posts.size;
   const n = new Map(); for (const p of posts.values()) { n.set(p.path[0], (n.get(p.path[0]) || 0) + 1); if (p.news) n.set('News', (n.get('News') || 0) + 1); }
   for (const t of pick) if (!n.has(t)) pick.delete(t);
   // Topics you like most come first, then the ones with most to read.
-  const names = [...n.keys()].sort((a, b) => (taste.weights[b] || 0) - (taste.weights[a] || 0) || n.get(b) - n.get(a) || a.localeCompare(b)), box = $('pick'), x = box.scrollLeft;
+  const names = [...n.keys()].sort((a, b) => sh.get(b) - sh.get(a) || n.get(b) - n.get(a) || a.localeCompare(b)), box = $('pick'), x = box.scrollLeft;
   const mark = () => { for (const b of box.children) b.setAttribute('aria-pressed', b.dataset.t ? pick.has(b.dataset.t) : !pick.size); };
   box.hidden = !n.size;
   box.replaceChildren(...['', ...names].map((t) => el('button', { type: 'button', textContent: t || 'All', data: { t }, on: { click: () => { if (!t) { pick.clear(); box.scrollTo({ left: 0, behavior: 'smooth' }); } else if (!pick.delete(t)) pick.add(t); mark(); resetFeed(); } } })));
@@ -367,12 +380,12 @@ function labels() {
   return new Map([...tops].sort((a, b) => a[0].localeCompare(b[0])));
 }
 function drawTopics() {
-  const box = $('topic-list'); box.textContent = '';
+  const box = $('topic-list'), sh = sharesNow(), pc = (v) => (v == null ? null : el('i', { textContent: v < 0.01 ? 'under 1%' : Math.round(v * 100) + '%' })); box.textContent = '';
   const pick = (k) => { const v = Rank.stepOf(S, k), s = el('select', { 'aria-label': 'How often: ' + k.split(' > ').pop(), className: v === 'More often' ? 'up' : '' }, ...Rank.STEPS.slice().reverse().map(([n]) => el('option', { value: n, textContent: n, selected: n === v })));
-    s.addEventListener('change', () => { Rank.setStep(S, k, s.value); s.className = s.value === 'More often' ? 'up' : ''; changed(); freshTaste(); resetFeed(); }); return s; };
+    s.addEventListener('change', () => { Rank.setStep(S, k, s.value); s.className = s.value === 'More often' ? 'up' : ''; changed(); freshTaste(); resetFeed(); drawTopics(); }); return s; };
   for (const [top, subs] of labels()) {
-    const list = [...subs].sort(), rows = list.map((k) => { const r = el('div', { className: 'row sub' }, el('span', { className: 'name', textContent: k.split(' > ')[1] }), pick(k)); r.hidden = !open.has(top); return r; });
-    const b = el('button', { type: 'button', className: 'name', 'aria-expanded': open.has(top), on: { click: () => { open.has(top) ? open.delete(top) : open.add(top); rows.forEach((r) => { r.hidden = !open.has(top); }); b.setAttribute('aria-expanded', open.has(top)); } } }, top, list.length ? icon('go') : null);
+    const list = [...subs].sort(), rows = list.map((k) => { const r = el('div', { className: 'row sub' }, el('span', { className: 'name', textContent: k.split(' > ')[1] }, pc(sh.sub.get(k))), pick(k)); r.hidden = !open.has(top); return r; });
+    const b = el('button', { type: 'button', className: 'name', 'aria-expanded': open.has(top), on: { click: () => { open.has(top) ? open.delete(top) : open.add(top); rows.forEach((r) => { r.hidden = !open.has(top); }); b.setAttribute('aria-expanded', open.has(top)); } } }, top, pc(sh.top.get(top)), list.length ? icon('go') : null);
     box.append(el('div', { className: 'row' }, b, pick(top)), ...rows);
   }
 }
