@@ -13,7 +13,7 @@ const el = (tag, props = {}, ...kids) => {
 const RING = 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z';
 const ICON = {
   like: 'M12 20.5s-8-4.900-8.800-10.200C2.700 7 5 4.500 7.600 4.500c1.900 0 3.500 1.100 4.400 2.900.900-1.800 2.500-2.900 4.400-2.900 2.600 0 4.900 2.500 4.400 5.800C20 15.600 12 20.500 12 20.500z',
-  know: RING + 'M8 12.300l2.800 2.800L16.200 9.500', hard: RING + 'M9.300 9.600a2.800 2.800 0 1 1 4.100 2.500c-1 .500-1.400 1-1.400 2M12 17v.010', less: RING + 'M8 12h8',
+  know: 'M12 3.500l8.500 4.700-8.500 4.700-8.500-4.700zM3.500 12.300l8.500 4.700 8.500-4.700M3.500 16.200l8.500 4.700 8.500-4.700', hard: RING + 'M9.300 9.600a2.800 2.800 0 1 1 4.100 2.500c-1 .500-1.400 1-1.400 2M12 17v.010', less: RING + 'M8 12h8',
   note: 'M4 20l1-4.500L16.500 4l3.500 3.500L8.500 19z', save: 'M6 4h12v16.500l-6-4.800-6 4.800z', play: 'M8 5v14l11-7z', back: 'M15 5l-7 7 7 7', go: 'M9 5l7 7-7 7',
   sound: 'M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11', mute: 'M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5',
 };
@@ -112,10 +112,13 @@ function toast(text, undo) {
 }
 
 /* ---------- actions shared by posts and reels ---------- */
-const ACTS = [['like', 'Like', 'Like, show more like this'], ['know', 'I know this', 'I know this, go deeper later'], ['hard', 'Too hard', 'Too hard, keep it simpler later'], ['note', 'Write', 'Write what should change'], ['save', 'Save', 'Save']];
+const ACTS = [['like', 'Like', 'Like, show more like this'], ['know', 'Explain deeper', 'Explain this deeper'], ['hard', 'Too hard', 'Too hard, keep it simpler later'], ['note', 'Write', 'Write what should change'], ['save', 'Save', 'Save']];
+const deeperOf = (p) => [...posts.values()].find((x) => x.follows === p.id && (x.level || 2) >= (p.level || 2));
 const isOn = (a, p) => (a === 'like' ? !!S.liked[p.id] : a === 'save' ? !!S.saved[p.id] : a === 'know' ? S.lv[p.id] === 1 : a === 'hard' ? S.lv[p.id] === -1 : a === 'less' ? !!S.less[p.id] : false);
 function act(a, p) {
   if (a === 'note') return openNote(p);
+  // The deeper part may already be here: open it instead of asking again.
+  if (a === 'know') { const next = deeperOf(p); if (next) { if (S.lv[p.id] !== 1) { Rank.react(S, 'know', p); changed(); paint(p); } return openDetail(next); } }
   const before = JSON.stringify(S), say = Rank.react(S, a, p);
   changed(); paint(p); queueStale();
   if (say) toast(say, () => { const at = S.seen; S = JSON.parse(before); Object.assign(S.seen, at); changed(); paint(p); queueStale(); });
@@ -147,6 +150,12 @@ function sources(p) {
 }
 const dateOf = (iso) => new Date(iso + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
 
+// A deeper part names the post it continues, and opens it.
+function partOf(p) {
+  const from = p.follows && posts.get(p.follows); if (!from) return null;
+  return el('button', { type: 'button', className: 'part', 'aria-label': 'Continues: ' + from.title, on: { click: () => openDetail(from) } }, 'Continues “' + from.title + '”');
+}
+
 /* ---------- feed ---------- */
 function card(p) {
   const m = cover(p), box = el('div', { className: 'media' + (m && m.fit === 'contain' ? ' contain' : '') });
@@ -156,7 +165,7 @@ function card(p) {
   if (p.form === 'reel') box.append(el('button', { type: 'button', className: 'play', 'aria-label': 'Play reel: ' + p.title, on: { click: () => openReel(p) } }, el('span', {}, icon('play'))));
   const topic = el('span', { textContent: p.path[0] });
   if (p.news) topic.append(el('i', { textContent: '  ' + dateOf(p.news) }));
-  const text = el('div', { className: 'text' }, el('div', { className: 'topic' }, topic, lessBtn(p)), el('h2', { textContent: p.title }));
+  const text = el('div', { className: 'text' }, el('div', { className: 'topic' }, topic, lessBtn(p)), partOf(p), el('h2', { textContent: p.title }));
   for (const t of (p.form === 'reel' ? '' : p.body).split(/\n+/)) if (t.trim()) text.append(el('p', { textContent: t }));
   text.append(sources(p));
   return el('article', { className: 'card', data: { post: p.id } }, box, el('div', { className: 'acts' }, ...actions(p)), text);
@@ -203,7 +212,7 @@ function reel(p) {
   const link = s0 ? el('small', {}, el('a', { href: s0.url, target: '_blank', rel: 'noopener noreferrer', textContent: s0.title })) : null;
   const r = el('section', { className: 'reel', data: { post: p.id }, 'aria-label': p.title }, layers, el('div', { className: 'shade' }),
     el('button', { type: 'button', className: 'tap', 'aria-label': 'Pause or play', on: { click: () => toggle(r) } }, el('span', {}, icon('play'))),
-    el('div', { className: 'cap' }, topic, line, credit, link), el('div', { className: 'rail' }, ...actions(p), lessRail(p)), el('div', { className: 'prog' }, bar));
+    el('div', { className: 'cap' }, topic, partOf(p), line, credit, link), el('div', { className: 'rail' }, ...actions(p), lessRail(p)), el('div', { className: 'prog' }, bar));
   Object.assign(r, { p, layers, line, credit, bar, at: 0, made: [] });
   return r;
 }
@@ -300,10 +309,15 @@ function drawSaved() {
   for (const p of list) { const m = cover(p); g.append(el('button', { type: 'button', on: { click: () => openDetail(p) } }, m ? picture(m, true) : null, el('span', { textContent: p.title }))); }
   $('saved-empty').hidden = !!list.length;
 }
-function openDetail(p) { if (p.form === 'reel') return openReel(p); $('detail-body').replaceChildren(card(p)); paint(p); $('detail').showModal(); $('detail').scrollTop = 0; }
+function openDetail(p) {
+  if (p.form === 'reel') return openReel(p);
+  if (current) { current.classList.add('paused'); stop(current); }
+  $('detail-body').replaceChildren(card(p)); paint(p); if (!$('detail').open) $('detail').showModal(); $('detail').scrollTop = 0;
+  if (!S.seen[p.id]) { S.seen[p.id] = Math.floor(Date.now() / 864e5); Rank.use(S, 'p'); changed(); }
+}
 $('detail-close').append(icon('back'));
 $('detail-close').addEventListener('click', () => $('detail').close());
-$('detail').addEventListener('close', () => { if (!$('saved').hidden) drawSaved(); });
+$('detail').addEventListener('close', () => { if (current && !$('reels').hidden && !$('note').open) { current.classList.remove('paused'); scene(current, current.at); } if (!$('saved').hidden) drawSaved(); });
 
 /* ---------- writing a note ---------- */
 let notePost = null;

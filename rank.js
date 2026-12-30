@@ -40,7 +40,7 @@ const Rank = (() => {
       const v = act === 'know' ? 1 : -1, was = s.lv[p.id] || 0, set = was === v ? 0 : v;
       const add = (k, d) => { s.levels[k] = +clamp((s.levels[k] || 0) + d, -2, 3).toFixed(2); };
       add(sub, 0.7 * (set - was)); if (sub !== top) add(top, 0.15 * (set - was));
-      if (set) { s.lv[p.id] = set; log(s, act, p.id, now); return v > 0 ? 'Going deeper on this in later posts' : 'Keeping this simpler in later posts'; }
+      if (set) { s.lv[p.id] = set; log(s, act, p.id, now); return v > 0 ? 'A deeper part is coming in the next batch' : 'Keeping this simpler in later posts'; }
       delete s.lv[p.id]; return '';
     }
     if (act === 'less') {
@@ -77,7 +77,8 @@ const Rank = (() => {
   function score(s, p, now) {
     let x = weight(s, p) - 0.55 * Math.abs((p.level || 2) - level(s, p)) + noise(p.id + s.slot) * 0.9;
     if (p.news) x += Math.max(0, 1.4 - days(p.news, now) * 0.25);
-    if (p.follows && (s.lv[p.follows] || s.liked[p.follows])) x += 1.6;
+    if (p.follows && s.lv[p.follows]) x += 4; // asked for, so it comes first
+    else if (p.follows && s.liked[p.follows]) x += 1.6;
     if (p.note) x += 2.5; // written because of a note
     x += Math.max(0, 0.6 - days(p.made || '2026-01-01', now) * 0.1);
     return x;
