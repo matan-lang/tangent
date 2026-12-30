@@ -150,6 +150,17 @@ function sources(p) {
 }
 const dateOf = (iso) => new Date(iso + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
 
+// Say what is being taught: "Physics · Uncertainty".
+const naming = (p) => p.path[0] + (p.path.length > 2 ? ' · ' + p.path[2] : p.path[1] ? ' · ' + p.path[1] : '');
+const classics = () => new Set(feedInfo.classics || []);
+const isClassic = (p, set) => p.classic || !!p.follows || set.has(p.id);
+// A question to check yourself, with the answer hidden until tapped.
+function check(p) {
+  if (!p.ask || !p.ask.q || !p.ask.a) return null;
+  const a = el('p', { className: 'answer', textContent: p.ask.a, hidden: true });
+  const b = el('button', { type: 'button', className: 'reveal', textContent: 'Show answer', on: { click: () => { a.hidden = !a.hidden; b.textContent = a.hidden ? 'Show answer' : 'Hide answer'; } } });
+  return el('div', { className: 'ask' }, el('b', { textContent: 'Check yourself' }), el('p', { textContent: p.ask.q }), a, b);
+}
 // A deeper part names the post it continues, and opens it.
 function partOf(p) {
   const from = p.follows && posts.get(p.follows); if (!from) return null;
@@ -163,10 +174,11 @@ function card(p) {
   box.style.aspectRatio = p.form === 'reel' ? '4 / 5' : String(ratio);
   if (m) { const i = picture(m, true); if (p.form === 'reel' && m.type === 'svg') i.style.objectPosition = '50% 20%'; i.addEventListener('error', () => box.classList.add('broken')); box.append(i); }
   if (p.form === 'reel') box.append(el('button', { type: 'button', className: 'play', 'aria-label': 'Play reel: ' + p.title, on: { click: () => openReel(p) } }, el('span', {}, icon('play'))));
-  const topic = el('span', { textContent: p.path[0] });
+  const topic = el('span', { textContent: naming(p) });
   if (p.news) topic.append(el('i', { textContent: '  ' + dateOf(p.news) }));
   const text = el('div', { className: 'text' }, el('div', { className: 'topic' }, topic, lessBtn(p)), partOf(p), el('h2', { textContent: p.title }));
   for (const t of (p.form === 'reel' ? '' : p.body).split(/\n+/)) if (t.trim()) text.append(el('p', { textContent: t }));
+  const ask = check(p); if (ask) text.append(ask);
   text.append(sources(p));
   return el('article', { className: 'card', data: { post: p.id } }, box, el('div', { className: 'acts' }, ...actions(p)), text);
 }
@@ -185,8 +197,9 @@ function fill() {
   if (filling || $('feed').hidden) return; filling = true;
   const f = $('feed');
   while (!ended && f.scrollHeight - f.scrollTop - f.clientHeight < f.clientHeight * 1.5) {
-    const n = shown.length, pool = [...posts.values()].filter((p) => (n % 6 === 4 ? p.form === 'reel' : p.form !== 'reel'));
-    const p = Rank.next(S, pool, shown) || Rank.next(S, [...posts.values()], shown);
+    // Three of every four are classics; the rest are news and other finds.
+    const n = shown.length, set = classics(), form = (p) => (n % 6 === 4 ? p.form === 'reel' : p.form !== 'reel'), all = [...posts.values()].filter(form);
+    const p = Rank.next(S, all.filter((x) => isClassic(x, set) === (n % 4 !== 3)), shown) || Rank.next(S, all, shown) || Rank.next(S, [...posts.values()], shown);
     if (!p) { ended = true; break; }
     shown.push(p); const c = card(p); $('cards').append(c); paint(p); watch.observe(c);
   }
@@ -207,7 +220,7 @@ $('feed').addEventListener('scroll', fill, { passive: true });
 let sound = store.get('sound', false), current = null, reelShown = [];
 const speech = window.speechSynthesis;
 function reel(p) {
-  const layers = el('div'), topic = el('b', { textContent: p.path[0] }), line = el('p'), credit = el('small'), bar = el('i');
+  const layers = el('div'), topic = el('b', { textContent: naming(p) }), line = el('p'), credit = el('small'), bar = el('i');
   const s0 = (p.sources || []).find((s) => /^https:\/\//.test(s.url || ''));
   const link = s0 ? el('small', {}, el('a', { href: s0.url, target: '_blank', rel: 'noopener noreferrer', textContent: s0.title })) : null;
   const r = el('section', { className: 'reel', data: { post: p.id }, 'aria-label': p.title }, layers, el('div', { className: 'shade' }),

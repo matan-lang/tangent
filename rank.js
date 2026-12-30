@@ -112,7 +112,7 @@ const Rank = (() => {
     Psychology: 'psychological mind minds behaviour behavior', Ecology: 'ecosystem ecosystems nature environment', Archaeology: 'archaeological ruins excavation excavations',
     History: 'historical historic', Biology: 'animal animals wildlife', Space: 'astronomy planets planet stars galaxy galaxies universe', Math: 'maths mathematics mathematical geometry',
     'Computer science': 'computers computing programming algorithms coding cs', Music: 'musical songs instruments', Philosophy: 'philosophical ethics', Language: 'languages linguistics words',
-    Architecture: 'buildings building architectural', 'Food science': 'food cooking', Economics: 'economy economic money', News: 'news headlines', Geography: 'maps map', Design: 'designs', Chemistry: 'chemical chemicals', Anthropology: 'cultures culture', 'Earth science': 'weather geology climate',
+    Architecture: 'buildings building architectural', 'Food science': 'food cooking', Economics: 'economy economic money', News: 'news headlines', Geography: 'maps map', Design: 'designs', Chemistry: 'chemical chemicals', Anthropology: 'cultures culture', Geopolitics: 'geopolitical diplomacy international politics', Strategy: 'strategies strategic military war tactics', Literature: 'books book novels novel literary writers poetry', 'Earth science': 'weather geology climate',
   };
   const LESS = /\b(less|fewer|no more|no|stop|without|hate|dislike|bored of|tired of|too many|too much|not interested in|don'?t (?:like|want|show)|do not (?:like|want|show))\b/;
   const MORE = /\b(more|love|like|want|add|show me|give me|interested in)\b/;

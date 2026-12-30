@@ -45,6 +45,7 @@ body.dark-ui nav{background:#0f1112;color:#fff;border-color:#0f1112;--bg:#0f1112
 .card p{margin:0 0 10px}
 .part{display:block;max-width:100%;min-height:32px;padding:0 0 4px;text-align:start;font-size:14px;line-height:1.35;color:var(--red);text-decoration:underline;text-underline-offset:3px}
 .cap .part{color:#ffb4a6;min-height:28px;margin-top:4px}
+.ask{margin:16px 0 14px;padding:14px 16px 6px;border-radius:12px;background:var(--soft)}.ask b{font-size:14px}.card .ask p{margin:4px 0}.card .ask .answer{padding-top:8px}.reveal{min-height:44px;font-weight:600;color:var(--red)}
 .src{font-size:13px;line-height:1.5;color:var(--dim)}.src a{display:inline-block;padding:3px 0}
 
 #reels{background:#0f1112;color:#fff;overflow:hidden;--red:#ff6a4d}
