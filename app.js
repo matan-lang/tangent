@@ -194,19 +194,35 @@ const watch = new IntersectionObserver((list) => {
     }
   }
 }, { root: $('feed'), rootMargin: '-35% 0px -35% 0px' });
+// Topics picked above the feed. Empty means everything; it starts empty each time the app opens.
+const pick = new Set();
+let drawnFor = -1;
+const inPick = (p) => !pick.size || pick.has(p.path[0]) || (!!p.news && pick.has('News'));
+function drawPick() {
+  drawnFor = posts.size;
+  const n = new Map(); for (const p of posts.values()) { n.set(p.path[0], (n.get(p.path[0]) || 0) + 1); if (p.news) n.set('News', (n.get('News') || 0) + 1); }
+  for (const t of pick) if (!n.has(t)) pick.delete(t);
+  // Topics you like most come first, then the ones with most to read.
+  const names = [...n.keys()].sort((a, b) => (S.weights[b] || 0) - (S.weights[a] || 0) || n.get(b) - n.get(a) || a.localeCompare(b)), box = $('pick'), x = box.scrollLeft;
+  const mark = () => { for (const b of box.children) b.setAttribute('aria-pressed', b.dataset.t ? pick.has(b.dataset.t) : !pick.size); };
+  box.hidden = !n.size;
+  box.replaceChildren(...['', ...names].map((t) => el('button', { type: 'button', textContent: t || 'All', data: { t }, on: { click: () => { if (!t) { pick.clear(); box.scrollTo({ left: 0, behavior: 'smooth' }); } else if (!pick.delete(t)) pick.add(t); mark(); resetFeed(); } } })));
+  mark(); box.scrollLeft = x;
+}
 function fill() {
   if (filling || $('feed').hidden) return; filling = true;
+  if (drawnFor !== posts.size) drawPick();
   const f = $('feed');
   while (!ended && f.scrollHeight - f.scrollTop - f.clientHeight < f.clientHeight * 1.5) {
     // Three of every four are classics; the rest are news and other finds.
-    const n = shown.length, set = classics(), form = (p) => (n % 6 === 4 ? p.form === 'reel' : p.form !== 'reel'), all = [...posts.values()].filter(form);
-    const p = Rank.next(S, all.filter((x) => isClassic(x, set) === (n % 4 !== 3)), shown) || Rank.next(S, all, shown) || Rank.next(S, [...posts.values()], shown);
+    const n = shown.length, set = classics(), form = (p) => (n % 6 === 4 ? p.form === 'reel' : p.form !== 'reel'), any = [...posts.values()].filter(inPick), all = any.filter(form);
+    const p = Rank.next(S, all.filter((x) => isClassic(x, set) === (n % 4 !== 3)), shown) || Rank.next(S, all, shown) || Rank.next(S, any, shown);
     if (!p) { ended = true; break; }
     shown.push(p); const c = card(p); $('cards').append(c); paint(p); watch.observe(c);
   }
   filling = false;
   const end = $('feed-end'); end.hidden = !ended;
-  end.textContent = posts.size ? 'That’s everything for now. New posts arrive with the next batch.' : syncError || 'Loading your posts…';
+  end.textContent = posts.size && pick.size ? `That’s everything new in ${new Intl.ListFormat('en').format(pick)}. Choose another topic, or tap All.` : posts.size ? 'That’s everything for now. New posts arrive with the next batch.' : syncError || 'Loading your posts…';
 }
 // After a reaction, cards further down that haven't been reached are chosen again.
 function queueStale() {
@@ -424,7 +440,7 @@ function show(id, fromBack) {
   document.body.classList.toggle('dark-ui', id === 'reels');
   for (const b of $('nav').children) b.dataset.tab === id ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   if (id !== 'reels') { stop(current); if (current) { drop(current); current = null; } }
-  if (id === 'feed') fill(); if (id === 'topics') { drawTopics(); showSync(); } if (id === 'saved') drawSaved();
+  if (id === 'feed') { drawPick(); fill(); } if (id === 'topics') { drawTopics(); showSync(); } if (id === 'saved') drawSaved();
   if (id === 'reels') { const p = wantReel; wantReel = null; $('reel-list').scrollTop = 0; moreReels(p || {}); }
   if (!fromBack && id !== 'setup') history[id === 'feed' ? 'replaceState' : history.state && history.state.tab !== 'feed' ? 'replaceState' : 'pushState']({ tab: id }, '');
 }
