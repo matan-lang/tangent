@@ -55,7 +55,7 @@ const HOSTS = /^https:\/\/((?:upload|thumb)\.wikimedia\.org|images-assets\.nasa\
 const okMedia = (m) => m && ((m.type === 'svg' && /^\s*<svg[\s>]/.test(m.src || '')) || (['image', 'video'].includes(m.type) && HOSTS.test(m.src || '')));
 const okPost = (p) => p && typeof p.id === 'string' && Array.isArray(p.path) && p.path.length && p.title && (p.form === 'reel' ? Array.isArray(p.scenes) && p.scenes.length && p.scenes.every(okMedia) : okMedia(p.media) && p.body);
 async function loadPosts() {
-  const wanted = new Set([...feedInfo.batches.slice(-60).map((b) => b.file), ...Object.values(S.saved).map((x) => x.file).filter(Boolean)]);
+  const wanted = new Set([...feedInfo.batches.slice(-200).map((b) => b.file), ...Object.values(S.saved).map((x) => x.file).filter(Boolean)]);
   let failed = 0;
   for (const f of wanted) {
     if ([...posts.values()].some((p) => p.file === f)) continue;
@@ -123,15 +123,15 @@ function freshTaste() { taste = JSON.parse(JSON.stringify(Object.fromEntries(TAS
 // The share of the feed each topic gets, worked out once per visit.
 function sharesNow() {
   if (!taste) freshTaste();
-  if (posts.size && !S.ema && Rank.unlike(S, [...posts.values()])) { freshTaste(); changed(); }
+  if (posts.size && !S.ema && Rank.unlike(S, learning())) { freshTaste(); changed(); }
   if (taste.ready !== posts.size) {
-    taste.sh = Rank.shares(taste, [...posts.values()], today()); taste.ready = posts.size;
+    taste.sh = Rank.shares(taste, learning(), today()); taste.ready = posts.size;
     S.shares = Object.fromEntries([...taste.sh.top, ...taste.sh.sub].map(([k, v]) => [k, Math.round(v * 1000) / 10])); // for the nightly batch
   }
   return taste.sh;
 }
 function choose(pool, recent) {
-  const sh = sharesNow(), v = { ...S, ...taste, seen: S.seen }, past = Object.keys(S.seen).slice(-60).map((id) => posts.get(id)).filter(Boolean).map((p) => p.path[0]);
+  const sh = sharesNow(), v = { ...S, ...taste, seen: S.seen }, past = Object.keys(S.seen).slice(-60).map((id) => posts.get(id)).filter((p) => p && p.path[0] !== 'News').map((p) => p.path[0]);
   const p = Rank.next(v, pool, recent, sh, past); S.slot = v.slot; return p;
 }
 // "Not interested" is the one tap that counts straight away, and only for its own subject.
@@ -174,7 +174,8 @@ function sources(p) {
 const dateOf = (iso) => new Date(iso + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
 
 // Say what is being taught: "Physics · Uncertainty".
-const naming = (p) => p.path[0] + (p.path.length > 2 ? ' · ' + p.path[2] : p.path[1] ? ' · ' + p.path[1] : '');
+const naming = (p) => p.path[0] + (p.path.length > 1 ? ' · ' + p.path[p.path.length - 1] : '');
+const learning = () => [...posts.values()].filter((p) => p.path[0] !== 'News');
 const classics = () => new Set(feedInfo.classics || []);
 const isClassic = (p, set) => p.classic || !!p.follows || set.has(p.id);
 // A question to check yourself, with the answer hidden until tapped.
@@ -220,11 +221,11 @@ const watch = new IntersectionObserver((list) => {
 // Topics picked above the feed. Empty means everything; it starts empty each time the app opens.
 const pick = new Set();
 let drawnFor = -1;
-const inPick = (p) => !pick.size || pick.has(p.path[0]) || (!!p.news && pick.has('News'));
+const inPick = (p) => !pick.size || pick.has(p.path[0]);
 function drawPick() {
-  const sh = new Map(sharesNow().top); if (!sh.has('News')) sh.set('News', 0.03);
+  const sh = new Map(sharesNow().top); sh.set('News', 1); // news keeps the first place
   drawnFor = posts.size;
-  const n = new Map(); for (const p of posts.values()) { n.set(p.path[0], (n.get(p.path[0]) || 0) + 1); if (p.news) n.set('News', (n.get('News') || 0) + 1); }
+  const n = new Map(); for (const p of posts.values()) { n.set(p.path[0], (n.get(p.path[0]) || 0) + 1); }
   for (const t of pick) if (!n.has(t)) pick.delete(t);
   // Topics you like most come first, then the ones with most to read.
   const names = [...n.keys()].sort((a, b) => sh.get(b) - sh.get(a) || n.get(b) - n.get(a) || a.localeCompare(b)), box = $('pick'), x = box.scrollLeft;
@@ -233,14 +234,23 @@ function drawPick() {
   box.replaceChildren(...['', ...names].map((t) => el('button', { type: 'button', textContent: t || 'All', data: { t }, on: { click: () => { if (!t) { pick.clear(); box.scrollTo({ left: 0, behavior: 'smooth' }); } else if (!pick.delete(t)) pick.add(t); mark(); resetFeed(); } } })));
   mark(); box.scrollLeft = x;
 }
+/* News: what happened in Israel and the world. Recent stories the reader hasn't seen are dealt out through the feed,
+   biggest first; after a few days they leave it. They don't take part in the topic shares. */
+function newsNext(done, form) {
+  const w = (k) => S.weights[k] || 0, had = new Set(done.map((p) => p.id)), days = (p) => (Date.now() - Date.parse(p.news)) / 864e5, only = pick.has('News');
+  if ((pick.size && !only) || (!only && w('News') <= -2.5)) return null;
+  const l = [...posts.values()].filter((p) => p.path[0] === 'News' && (only || !S.seen[p.id]) && !had.has(p.id) && (!form || p.form === form) && days(p) < (only ? 15 : 4) && (only || w(Rank.key(p.path, 2)) > -2));
+  return l.sort((a, b) => !!S.seen[a.id] - !!S.seen[b.id] || b.news.localeCompare(a.news))[0] || null; // the sort keeps the writer's order within a day
+}
+const newsGap = () => (pick.has('News') ? (pick.size > 1 ? 2 : 1) : (S.weights.News || 0) <= -1 ? 8 : (S.weights.News || 0) >= 1 ? 2 : 3);
 function fill() {
   if (filling || $('feed').hidden) return; filling = true;
   if (drawnFor !== posts.size) drawPick();
   const f = $('feed');
   while (!ended && f.scrollHeight - f.scrollTop - f.clientHeight < f.clientHeight * 1.5) {
     // Three of every four are classics; the rest are news and other finds.
-    const n = shown.length, set = classics(), form = (p) => (n % 6 === 4 ? p.form === 'reel' : p.form !== 'reel'), any = [...posts.values()].filter(inPick), all = any.filter(form);
-    const p = choose(all.filter((x) => isClassic(x, set) === (n % 4 !== 3)), shown) || choose(all, shown) || choose(any, shown);
+    const n = shown.length, set = classics(), form = (p) => (n % 6 === 4 ? p.form === 'reel' : p.form !== 'reel'), any = learning().filter(inPick), all = any.filter(form);
+    const p = (n % newsGap() === 0 && newsNext(shown)) || choose(all.filter((x) => isClassic(x, set) === (n % 4 !== 3)), shown) || choose(all, shown) || choose(any, shown);
     if (!p) { ended = true; break; }
     shown.push(p); const c = card(p); $('cards').append(c); paint(p); watch.observe(c);
   }
@@ -354,13 +364,13 @@ function drop(r) { for (const x of new Set(r.made)) x && x.remove(); r.made = []
 function toggle(r) { if (r !== current) return; if (r.classList.toggle('paused')) stop(r); else run(r); }
 const reelWatch = new IntersectionObserver((list) => { for (const e of list) if (e.isIntersecting && !$('reels').hidden) start(e.target); }, { root: $('reel-list'), threshold: 0.7 });
 function moreReels(first) {
-  const box = $('reel-list'), pool = [...posts.values()].filter((p) => p.form === 'reel');
+  const box = $('reel-list'), pool = learning().filter((p) => p.form === 'reel');
   const add = (p) => { reelShown.push(p); const r = reel(p); box.append(r); paint(p); reelWatch.observe(r); };
   if (first) { reelWatch.disconnect(); stop(current); current = null; box.textContent = ''; reelShown = []; if (first.id) add(first); }
   const at = current ? [...box.children].indexOf(current) : 0;
   while (reelShown.length < at + 3) {
     // Once every reel has been watched, start again with the oldest watched.
-    const p = choose(pool, reelShown) || pool.filter((x) => !reelShown.slice(-Math.max(1, pool.length - 1)).includes(x)).sort((a, b) => (S.seen[a.id] || 0) - (S.seen[b.id] || 0) || Rank.noise(a.id) - Rank.noise(b.id))[0];
+    const p = (reelShown.length % 3 === 0 && newsNext(reelShown, 'reel')) || choose(pool, reelShown) || pool.filter((x) => !reelShown.slice(-Math.max(1, pool.length - 1)).includes(x)).sort((a, b) => (S.seen[a.id] || 0) - (S.seen[b.id] || 0) || Rank.noise(a.id) - Rank.noise(b.id))[0];
     if (!p) break; add(p);
   }
   if (!pool.length && !box.children.length) box.append(el('section', { className: 'reel' }, el('p', { className: 'end', textContent: 'Reels arrive with the next batch.' })));
@@ -372,29 +382,42 @@ $('sound').addEventListener('click', () => { sound = !sound; store.set('sound', 
 
 /* ---------- topics ---------- */
 const open = new Set();
-function labels() {
-  const tops = new Map();
-  for (const p of posts.values()) { if (!tops.has(p.path[0])) tops.set(p.path[0], new Set()); if (p.path[1]) tops.get(p.path[0]).add(Rank.key(p.path, 2)); }
-  if ([...posts.values()].some((p) => p.news)) tops.set('News', new Set());
-  for (const k of Object.keys(S.weights)) { const a = k.split(' > '); if (!tops.has(a[0])) tops.set(a[0], new Set()); if (a.length === 2) tops.get(a[0]).add(k); }
-  return new Map([...tops].sort((a, b) => a[0].localeCompare(b[0])));
+// Every topic with what is inside it, however deep.
+function tree() {
+  const root = new Map(), at = (path) => { let m = root, k = ''; for (const x of path) { k = k ? k + ' > ' + x : x; if (!m.has(x)) m.set(x, { key: k, name: x, n: 0, kids: new Map() }); const o = m.get(x); o.n++; m = o.kids; } };
+  for (const p of learning()) at(p.path); for (const k of Object.keys(S.weights)) at(k.split(' > ')); for (const p of posts.values()) if (p.path[0] === 'News') at(p.path.slice(0, 2)); if (!root.has('News')) at(['News']);
+  return root;
 }
+const byName = (m) => [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+const plain = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, '');
 function drawTopics() {
-  const box = $('topic-list'), sh = sharesNow(), pc = (v) => (v == null ? null : el('i', { textContent: v < 0.01 ? 'under 1%' : Math.round(v * 100) + '%' })); box.textContent = '';
-  const pick = (k) => { const v = Rank.stepOf(S, k), s = el('select', { 'aria-label': 'How often: ' + k.split(' > ').pop(), className: v === 'More often' ? 'up' : '' }, ...Rank.STEPS.slice().reverse().map(([n]) => el('option', { value: n, textContent: n, selected: n === v })));
-    s.addEventListener('change', () => { Rank.setStep(S, k, s.value); s.className = s.value === 'More often' ? 'up' : ''; changed(); freshTaste(); resetFeed(); drawTopics(); }); return s; };
-  for (const [top, subs] of labels()) {
-    const list = [...subs].sort(), rows = list.map((k) => { const r = el('div', { className: 'row sub' }, el('span', { className: 'name', textContent: k.split(' > ')[1] }, pc(sh.sub.get(k))), pick(k)); r.hidden = !open.has(top); return r; });
-    const b = el('button', { type: 'button', className: 'name', 'aria-expanded': open.has(top), on: { click: () => { open.has(top) ? open.delete(top) : open.add(top); rows.forEach((r) => { r.hidden = !open.has(top); }); b.setAttribute('aria-expanded', open.has(top)); } } }, top, pc(sh.top.get(top)), list.length ? icon('go') : null);
-    box.append(el('div', { className: 'row' }, b, pick(top)), ...rows);
+  const box = $('topic-list'), sh = sharesNow(), find = plain($('find').value.trim()), pc = (v) => (v == null ? null : el('i', { textContent: v < 0.01 ? 'under 1%' : Math.round(v * 100) + '%' }));
+  const often = (k) => { const v = Rank.stepOf(S, k), s = el('select', { 'aria-label': 'How often: ' + k.split(' > ').pop(), className: v === 'More often' ? 'up' : '' }, ...Rank.STEPS.slice().reverse().map(([n]) => el('option', { value: n, textContent: n, selected: n === v })));
+    s.addEventListener('change', () => { Rank.setStep(S, k, s.value); changed(); freshTaste(); resetFeed(); drawTopics(); }); return s; };
+  const share = (o) => pc(sh.top.get(o.key) ?? sh.sub.get(o.key)), out = [];
+  const row = (o, d, flat) => {
+    const kids = flat ? [] : byName(o.kids), up = o.key.split(' > ').slice(0, -1).join(' · ');
+    const name = kids.length ? el('button', { type: 'button', className: 'name', 'aria-expanded': open.has(o.key), on: { click: () => { open.has(o.key) ? open.delete(o.key) : open.add(o.key); drawTopics(); [...box.querySelectorAll('.name')].find((x) => x.dataset.k === o.key)?.focus({ preventScroll: true }); } }, data: { k: o.key } }, o.name, share(o), icon('go')) : el('span', { className: 'name' }, el('span', {}, o.name, flat && up ? el('small', { textContent: up }) : null), share(o));
+    const r = el('div', { className: 'row' + (d ? ' sub' : '') }, name, often(o.key)); r.style.setProperty('--d', d); out.push(r);
+    if (open.has(o.key)) for (const k of kids) row(k, d + 1);
+  };
+  if (!find) for (const o of byName(tree())) row(o, 0);
+  else {
+    const hit = [], walk = (m) => { for (const o of m.values()) { if (plain(o.name).includes(find)) hit.push(o); walk(o.kids); } }; walk(tree());
+    hit.sort((a, b) => plain(b.name).startsWith(find) - plain(a.name).startsWith(find) || a.key.split(' > ').length - b.key.split(' > ').length || a.name.localeCompare(b.name)).slice(0, 25).forEach((o) => row(o, 0, true));
+    const found = [...posts.values()].filter((p) => plain(p.title).includes(find) || p.path.some((x) => plain(x).includes(find)) || (find.length > 3 && plain(p.body || p.scenes.map((x) => x.text).join(' ')).includes(find)));
+    if (found.length) out.push(el('h2', { className: 'found', textContent: found.length === 1 ? '1 post or reel' : found.length + ' posts and reels' }), ...found.slice(0, 40).map((p) => el('button', { type: 'button', className: 'hit', on: { click: () => openDetail(p) } }, p.form === 'reel' ? icon('play') : null, el('span', {}, p.title, el('small', { textContent: naming(p) })))));
+    if (!out.length) out.push(el('p', { className: 'end', textContent: `Nothing on “${$('find').value.trim()}” yet. Add it as a topic below.` }));
   }
+  box.replaceChildren(...out);
 }
+$('find').addEventListener('input', drawTopics);
 function showSync() {
   const n = S.notes.filter((x) => !x.done).length;
   $('sync-state').textContent = syncError || (lastSync ? 'Last synced ' + new Date(lastSync).toLocaleString('en-GB', { weekday: 'long', hour: '2-digit', minute: '2-digit' }) + '.' : 'Not synced yet.') + (n ? ` ${n} ${n === 1 ? 'note is' : 'notes are'} waiting for the next batch.` : '');
   if (!posts.size) $('feed-end').textContent = syncError || 'Loading your posts…';
 }
-$('add-topic').addEventListener('click', () => openNote(null, 'Add a topic: '));
+$('add-topic').addEventListener('click', () => openNote(null, 'Add a topic: ' + $('find').value.trim()));
 $('sync-now').addEventListener('click', async (e) => { const b = e.target; b.disabled = true; $('sync-state').textContent = 'Syncing…'; dirty = true; try { await sync(); freshTaste(); drawTopics(); resetFeed(); } catch { /* shown in the line above */ } b.disabled = false; });
 $('disconnect').addEventListener('click', async (e) => {
   const b = e.target; if (!b._sure) { b._sure = true; b.textContent = 'Tap again to disconnect'; setTimeout(() => { b._sure = false; b.textContent = 'Disconnect this phone'; }, 4000); return; }

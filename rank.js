@@ -23,7 +23,7 @@ const Rank = (() => {
 
   // Reactions. Each returns the line to show, or ''.
   function react(s, act, p, now = Date.now()) {
-    const sub = key(p.path, Math.min(2, p.path.length)), top = key(p.path, 1), leaf = key(p.path, 3), name = (k) => k.split(' > ').pop().toLowerCase();
+    const sub = key(p.path, Math.min(2, p.path.length)), top = key(p.path, 1), leaf = key(p.path, p.path.length), name = (k) => k.split(' > ').pop().toLowerCase();
     if (act === 'like') {
       // Likes set the shares below; they never touch the settings on the Topics page.
       if (!s.liked[p.id]) { s.liked[p.id] = now; delete s.skips[sub]; log(s, 'like', p.id, now); } else delete s.liked[p.id];
@@ -99,11 +99,15 @@ const Rank = (() => {
     const least = Math.min(LEAST, 0.4 / (groups.size || 1)), out = { top: new Map(), sub: new Map() };
     for (const [t, v] of average(items, (p) => p.path[0], today, 1.5)) out.top.set(t, (least + (1 - least * groups.size) * v) * scale(s.weights[t] || 0));
     out.top = even(out.top);
-    for (const [t, list] of groups) {
-      const a = average(list, (p) => key(p.path, 2), today, 1), m = new Map();
-      for (const [k, v] of a) m.set(k, (0.25 / a.size + 0.75 * v) * scale(k === t ? 0 : 1.2 * (s.weights[k] || 0)));
+    // The same split again inside each topic, inside each subtopic, and so on for as long as posts share a branch.
+    const split = (list, n) => {
+      const kids = new Map(), up = key(list[0].p.path, n - 1); for (const x of list) { const k = key(x.p.path, n); (kids.get(k) || kids.set(k, []).get(k)).push(x); }
+      const a = average(list, (p) => key(p.path, n), today, 1), m = new Map();
+      for (const [k, v] of a) m.set(k, (0.25 / a.size + 0.75 * v) * scale(k === up ? 0 : 1.2 * (s.weights[k] || 0)));
       for (const [k, v] of even(m)) out.sub.set(k, v);
-    }
+      for (const [k, l] of kids) if (k !== up && l.length > new Set(l.map((x) => key(x.p.path, n + 1))).size && l.some((x) => x.p.path.length > n)) split(l, n + 1);
+    };
+    for (const list of groups.values()) split(list, 2);
     return out;
   }
   function score(s, p, now) {
@@ -136,9 +140,17 @@ const Rank = (() => {
     }
     // Never a topic from the last two posts, so no topic can pass a third of the feed.
     t = t || draw(tops, (x) => (near.has(x) ? 0 : sh.top.get(x) || LEAST)) || draw(tops, (x) => (last.length && last[last.length - 1].path[0] === x ? 0 : sh.top.get(x) || LEAST)) || draw(tops, () => 1);
-    const mine = open.filter((p) => p.path[0] === t), subs = [...new Set(mine.map((p) => key(p.path, 2)))];
-    const k = draw(subs, (x) => (sh.sub.get(x) || 0.05) * 0.2 ** last.filter((q) => key(q.path, 2) === x).length) || subs[0];
-    return best(mine.filter((p) => key(p.path, 2) === k));
+    let mine = open.filter((p) => p.path[0] === t);
+    for (let n = 2; n < 5; n++) {
+      const g = new Map(); for (const p of mine) { const k = key(p.path, n); (g.get(k) || g.set(k, []).get(k)).push(p); }
+      if (n > 2) { // single subjects are weighed together; only real branches get a draw of their own
+        if (![...g].some(([k, l]) => l.length > 1 && l.some((p) => p.path.length > n))) break;
+        const one = [...g].filter(([, l]) => l.length < 2); if (one.length > 1) { one.forEach(([k]) => g.delete(k)); g.set(one.map(([k]) => k).join('|'), one.flatMap(([, l]) => l)); }
+      }
+      const k = draw([...g.keys()], (x) => x.split('|').reduce((v, y) => v + (sh.sub.get(y) || 0.05), 0) * 0.2 ** last.filter((q) => key(q.path, n) === x).length) || [...g.keys()][0];
+      mine = g.get(k); if (mine.length < 2) break;
+    }
+    return best(mine);
   }
   // Older versions stored each like in the settings. This takes them out again, once.
   function unlike(s, posts) {
