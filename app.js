@@ -355,7 +355,7 @@ function scene(r, i) {
   for (const x of new Set(r.made)) if (x) { const was = x.classList.contains('show'); x.classList.toggle('show', x === l); const v = x.querySelector('video'), d = x.querySelector('.drawing'); if (v && x !== l) v.pause(); if (d && d.svg && x === l && !was) d.svg.setCurrentTime(0); }
   if (s.type === 'image' && r.p.scenes.some((x) => x.focus)) lookAt(l, s);
   r.line.textContent = s.text; r.credit.textContent = s.credit ? (s.type === 'svg' ? '' : s.type === 'video' ? 'Footage: ' : 'Image: ') + s.credit : '';
-  r.ms = Math.max(3400, s.text.split(/\s+/).length * 370 + 900); r.done = 0; r.char = 0; run(r);
+  r.ms = Math.max(3400, s.text.split(/\s+/).length * 370 + 900); r.done = 0; r.char = 0; r.talk = null; run(r);
 }
 // Plays the current line from wherever it was left.
 function run(r) {
@@ -367,14 +367,26 @@ function run(r) {
   if (sound && speech && rest.trim()) {
     const u = new SpeechSynthesisUtterance(rest); u.lang = 'en-US'; u.rate = rate === 2 ? 1.8 : 1;
     const v = speech.getVoices().filter((x) => /^en/i.test(x.lang)); u.voice = v.find((x) => /natural|neural|enhanced/i.test(x.name)) || v.find((x) => /en[-_]US/i.test(x.lang)) || v[0] || null;
-    u.onboundary = (e) => { if (r.turn === turn) r.char = said + e.charIndex; };
-    u.onend = () => { r.timer = setTimeout(go, 350 / rate); }; r.voice = u;
+    // Many phones never report which word is being said, so the place is also worked out from the time spoken.
+    r.talk = { said, rest, rate: u.rate, from: 0, told: false };
+    u.onstart = () => { if (r.turn === turn) r.talk.from = performance.now(); };
+    u.onboundary = (e) => { if (r.turn === turn && e.charIndex > 0) { r.char = said + e.charIndex; r.talk.told = true; } };
+    u.onend = () => {
+      const t = r.talk, sec = t && t.from ? (performance.now() - t.from) / 1000 : 0; // learn how fast this voice really speaks
+      if (r.turn === turn && sec > 1.5 && rest.length > 40) { const v = rest.length / sec / u.rate; if (v > 6 && v < 40) store.set('voicePace', store.get('voicePace', 0) ? store.get('voicePace', 0) * 0.6 + v * 0.4 : v); }
+      r.talk = null; r.char = s.text.length; clearTimeout(r.timer); r.timer = setTimeout(go, 350 / rate);
+    }; r.voice = u;
     speech.speak(u); r.timer = setTimeout(go, Math.max(left, 1500) * 2.2); // in case the phone never says it has finished
   } else r.timer = setTimeout(go, left);
 }
 function stopTalk() { if (current && current.voice) { current.voice.onend = current.voice.onboundary = null; current.voice = null; } if (speech) speech.cancel(); }
 // Stops the clock but remembers how far the line had got.
-function hold(r) { stopTalk(); clearTimeout(r.timer); if (r.turn) r.done = Math.min(r.ms, r.done + (performance.now() - r.from) * (r.fast ? 2 : 1)); r.turn = null; }
+function place(r) {
+  const t = r.talk; r.talk = null; if (!t || t.told || !t.from) return;
+  const at = ((performance.now() - t.from) / 1000) * (store.get('voicePace', 0) || 14.5) * t.rate; if (at < 8) return;
+  const cut = t.rest.slice(0, Math.min(t.rest.length - 1, Math.floor(at))).lastIndexOf(' '); if (cut > 0) r.char = t.said + cut + 1; // back to the start of the word
+}
+function hold(r) { place(r); stopTalk(); clearTimeout(r.timer); if (r.turn) r.done = Math.min(r.ms, r.done + (performance.now() - r.from) * (r.fast ? 2 : 1)); r.turn = null; }
 function stop(r) { if (!r) return; hold(r); r.fast = false; r.classList.remove('fast'); pace(r, 0); r.bar.style.transition = 'none'; r.bar.style.width = ((r.at + r.done / r.ms) / r.p.scenes.length) * 100 + '%'; }
 function press(r, e) {
   if (e.button) return; r.held = false; r.down = [e.clientX, e.clientY]; clearTimeout(r.press);
