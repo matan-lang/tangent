@@ -9,3 +9,5 @@ The app holds no content of its own. Each person connects a private repository t
 - `sw.js` keeps the app working offline
 
 Font: Hanken Grotesk, SIL Open Font License 1.1 (see `fonts/OFL.txt`).
+
+Equations: KaTeX, MIT License (see `katex/LICENSE`).

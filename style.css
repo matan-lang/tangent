@@ -145,3 +145,9 @@ dialog::backdrop{background:rgba(15,17,18,.45)}
 
 .edit button{padding:0 14px}
 .before{font-size:17px;padding:26px 16px 18px;border-top:1px solid var(--line)}
+
+.eq{margin:16px 0;padding:18px 14px;border-radius:14px;background:var(--soft);font-size:1.32em;text-align:center;overflow-x:auto;overflow-y:hidden}
+.eq .katex-display{margin:0}.eq .katex{font-size:1em}
+.in-eq .katex{font-size:1.08em;white-space:nowrap}
+.key{display:grid;grid-template-columns:auto 1fr;gap:7px 14px;margin:-4px 0 18px;padding:0 14px;line-height:1.4}.key dt{text-align:end}.key dd{margin:0}
+.katex .text{padding:0}

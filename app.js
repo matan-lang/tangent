@@ -185,15 +185,36 @@ const naming = (p) => p.path[0] + (p.path.length > 1 ? ' · ' + p.path[p.path.le
 // Topics the reader deleted (S.gone) disappear with everything inside them; History and Saved keep what was seen.
 const isGone = (path) => path.some((_, i) => S.gone[Rank.key(path, i + 1)]);
 const live = () => [...posts.values()].filter((p) => !isGone(p.path));
+/* Equations. $…$ is set inside the line and $$…$$ on a line of its own, both in TeX. Lines like "$w$ :: the setting we change"
+   right after an equation become its key. */
+function math(tex, big) {
+  const x = el(big ? 'div' : 'span', { className: big ? 'eq' : 'in-eq' });
+  try { katex.render(tex, x, { displayMode: !!big, throwOnError: true, strict: false, trust: false }); } catch { x.textContent = tex; }
+  if (big) { x.tabIndex = 0; requestAnimationFrame(() => fitEq(x)); }
+  return x;
+}
+// A long equation gets smaller until it fits; only then does it scroll sideways.
+function fitEq(x) { if (!x.clientWidth) return; for (let f = 1.32; f >= 0.84; f -= 0.08) { x.style.fontSize = f + 'em'; if (x.scrollWidth <= x.clientWidth + 1) break; } }
+document.fonts?.addEventListener?.('loadingdone', () => document.querySelectorAll('.eq').forEach(fitEq));
+const maths = (t) => String(t).split(/(\$[^$\n]+\$)/).filter(Boolean).map((x) => (x.length > 2 && x[0] === '$' && x.endsWith('$') ? math(x.slice(1, -1)) : x));
+function prose(body) {
+  const out = []; let key = null;
+  for (const t of body.split(/\n+/).map((x) => x.trim()).filter(Boolean)) {
+    const m = t.match(/^(\$[^$]+\$) :: (.+)$/);
+    if (m) { if (!key) out.push(key = el('dl', { className: 'key' })); key.append(el('dt', {}, ...maths(m[1])), el('dd', {}, ...maths(m[2]))); continue; }
+    key = null; out.push(/^\$\$.+\$\$$/.test(t) ? math(t.slice(2, -2), true) : el('p', {}, ...maths(t)));
+  }
+  return out;
+}
 const learning = () => live().filter((p) => p.path[0] !== 'News');
 const classics = () => new Set(feedInfo.classics || []);
 const isClassic = (p, set) => p.classic || !!p.follows || set.has(p.id);
 // A question to check yourself, with the answer hidden until tapped.
 function check(p) {
   if (!p.ask || !p.ask.q || !p.ask.a) return null;
-  const a = el('p', { className: 'answer', textContent: p.ask.a, hidden: true });
+  const a = el('p', { className: 'answer', hidden: true }, ...maths(p.ask.a));
   const b = el('button', { type: 'button', className: 'reveal', textContent: 'Show answer', on: { click: () => { a.hidden = !a.hidden; b.textContent = a.hidden ? 'Show answer' : 'Hide answer'; } } });
-  return el('div', { className: 'ask' }, el('b', { textContent: 'Check yourself' }), el('p', { textContent: p.ask.q }), a, b);
+  return el('div', { className: 'ask' }, el('b', { textContent: 'Check yourself' }), el('p', {}, ...maths(p.ask.q)), a, b);
 }
 // A deeper part names the post it continues, and opens it.
 function partOf(p) {
@@ -211,7 +232,7 @@ function card(p) {
   const topic = el('span', { textContent: naming(p) });
   if (p.news) topic.append(el('i', { textContent: '  ' + dateOf(p.news) }));
   const text = el('div', { className: 'text' }, el('div', { className: 'topic' }, topic, lessBtn(p)), partOf(p), el('h2', { textContent: p.title }));
-  for (const t of (p.form === 'reel' ? '' : p.body).split(/\n+/)) if (t.trim()) text.append(el('p', { textContent: t }));
+  text.append(...prose(p.form === 'reel' ? '' : p.body));
   const ask = check(p); if (ask) text.append(ask);
   text.append(sources(p));
   return el('article', { className: 'card', data: { post: p.id } }, box, el('div', { className: 'acts' }, ...actions(p)), text);
@@ -354,8 +375,8 @@ function scene(r, i) {
   if (i + 1 < n && r.p.scenes[i + 1].type !== 'video') layer(r, i + 1);
   for (const x of new Set(r.made)) if (x) { const was = x.classList.contains('show'); x.classList.toggle('show', x === l); const v = x.querySelector('video'), d = x.querySelector('.drawing'); if (v && x !== l) v.pause(); if (d && d.svg && x === l && !was) d.svg.setCurrentTime(0); }
   if (s.type === 'image' && r.p.scenes.some((x) => x.focus)) lookAt(l, s);
-  r.line.textContent = s.text; r.credit.textContent = s.credit ? (s.type === 'svg' ? '' : s.type === 'video' ? 'Footage: ' : 'Image: ') + s.credit : '';
-  r.ms = Math.max(3400, s.text.split(/\s+/).length * 370 + 900); r.done = 0; r.char = 0; r.talk = null; run(r);
+  r.line.replaceChildren(...maths(s.text)); r.words = s.say || s.text; // say: how to read a line that has symbols in it r.credit.textContent = s.credit ? (s.type === 'svg' ? '' : s.type === 'video' ? 'Footage: ' : 'Image: ') + s.credit : '';
+  r.ms = Math.max(3400, r.words.split(/\s+/).length * 370 + 900); r.done = 0; r.char = 0; r.talk = null; run(r);
 }
 // Plays the current line from wherever it was left.
 function run(r) {
@@ -363,7 +384,7 @@ function run(r) {
   r.from = performance.now(); pace(r, rate); clearTimeout(r.timer);
   const go = () => { if (r.turn !== turn || current !== r || r.classList.contains('paused')) return; scene(r, (i + 1) % n); };
   r.bar.style.transition = 'none'; r.bar.style.width = ((i + Math.min(1, r.done / r.ms)) / n) * 100 + '%'; void r.bar.offsetWidth; r.bar.style.transition = `width ${left}ms linear`; r.bar.style.width = ((i + 1) / n) * 100 + '%';
-  const said = r.char, rest = s.text.slice(said);
+  const said = r.char, rest = r.words.slice(said);
   if (sound && speech && rest.trim()) {
     const u = new SpeechSynthesisUtterance(rest); u.lang = 'en-US'; u.rate = rate === 2 ? 1.8 : 1;
     const v = speech.getVoices().filter((x) => /^en/i.test(x.lang)); u.voice = v.find((x) => /natural|neural|enhanced/i.test(x.name)) || v.find((x) => /en[-_]US/i.test(x.lang)) || v[0] || null;
@@ -374,7 +395,7 @@ function run(r) {
     u.onend = () => {
       const t = r.talk, sec = t && t.from ? (performance.now() - t.from) / 1000 : 0; // learn how fast this voice really speaks
       if (r.turn === turn && sec > 1.5 && rest.length > 40) { const v = rest.length / sec / u.rate; if (v > 6 && v < 40) store.set('voicePace', store.get('voicePace', 0) ? store.get('voicePace', 0) * 0.6 + v * 0.4 : v); }
-      r.talk = null; r.char = s.text.length; clearTimeout(r.timer); r.timer = setTimeout(go, 350 / rate);
+      r.talk = null; r.char = r.words.length; clearTimeout(r.timer); r.timer = setTimeout(go, 350 / rate);
     }; r.voice = u;
     speech.speak(u); r.timer = setTimeout(go, Math.max(left, 1500) * 2.2); // in case the phone never says it has finished
   } else r.timer = setTimeout(go, left);
